@@ -1,0 +1,84 @@
+// =====================================================================
+// main.c : Giris noktasi. Tek derleme birimi: moduller buraya #include
+//          edilir (CCS'te yaygin yontem). Derlenecek dosya budur.
+//
+// Asama M0: fuse'lar, Timer2 zaman tabani (PIN_TICK), watchdog,
+//           LED gorevi, USART'tan acilis satiri.
+// =====================================================================
+#include "config.h"
+#include "timebase.c"
+#include "power.c"
+#include "ui.c"
+
+int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
+
+// Tum pinleri ve kullanilmayan cevre birimlerini guvenli baslangic
+// durumuna getirir. Sira onemli: once cikis seviyeleri (latch), sonra
+// yonler (TRIS); boylece pin cikis oldugu anda dogru seviyededir.
+void io_init(void)
+{
+   // RA0 analog, geri kalan tum pinler (PORTE dahil) dijital. Reset
+   // sonrasi PORTA/PORTE analogdur; dijital yapilmazsa LED pinleri
+   // okunurken 0 gorunur ve oku-degistir-yaz islemleri bozulur.
+   setup_adc_ports(AN0);
+   setup_adc(ADC_OFF);              // M5'e kadar olcum yok, ADC kapali
+   setup_comparator(NC_NC_NC_NC);   // karsilastiricilar PORTA'yi kullanmasin
+   setup_psp(PSP_DISABLED);         // PORTD siradan G/C olsun
+
+   output_a(0x00);
+   output_b(0x00);                  // PORTB giris; deger onemsiz
+   output_c(0x00);                  // PWM 0 (L298N EN LOW), buzzer kapali
+   output_d(PORTD_SAFE);            // step surucu kapali, yon pinleri LOW
+   output_e(0x00);                  // LED'ler sonuk
+
+   set_tris_a(TRIS_A_INIT);
+   set_tris_b(TRIS_B_INIT);
+   set_tris_c(TRIS_C_INIT);
+   set_tris_d(TRIS_D_INIT);
+   set_tris_e(TRIS_E_INIT);
+
+   // RB4 degisim kesmesi RB4-RB7'nin hepsini izler; dahili pull-up'lar
+   // bostaki RB5-RB7'nin salinip sahte kesme uretmesini onler. Limit
+   // switch (NC) icin de gerekli pull-up budur.
+   port_b_pullups(TRUE);
+}
+
+void main(void)
+{
+   // 1) Reset nedeni: baska hicbir kod TO/PD/POR/BOR'u degistirmeden once.
+   g_reset_cause = power_read_reset_cause();
+
+   // 2) Donanimi guvenli duruma al, modulleri baslat.
+   //    Bu noktada watchdog acilis degerinde: OPTION_REG reset sonrasi
+   //    0xFF -> on bolucu WDT'de, 1:128 -> ~2.3 s. Kurulum bunun icinde biter.
+   io_init();
+   ui_init();
+   timebase_init();
+   ui_lamp_test();
+
+   // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
+   //    bu yuzden yalniz kurulumda kullanilir.
+   printf("BOOT,FW=M0,RST=");
+   power_print_reset_cause(g_reset_cause);
+   printf("\r\n");
+
+   // 4) Watchdog'u calisma degerine al: 18 ms x 8 = ~144 ms (nominal).
+   //    Once sayac sifirlanir ki on bolucu degisirken erken tasma olmasin.
+   //    Not: WDT temel suresi sicaklik/gerilimle 7-33 ms arasi degisebilir;
+   //    en kotu durumda ~56 ms. Ana dongu turu bunun cok altinda kalmali.
+   restart_wdt();
+   setup_wdt(WDT_144MS);
+
+   // 5) Kurulum bitti, kesmeler acilir.
+   enable_interrupts(GLOBAL);
+
+   // 6) Ana dongu: hicbir gorev bloklamaz; her biri isi varsa yapar, yoksa
+   //    hemen doner. Watchdog yalniz burada, turun SONUNDA beslenir (C4):
+   //    bir gorev takilirsa bu satira ulasilamaz ve watchdog resetler.
+   while (TRUE) {
+      if (tb_take_10ms()) {
+         ui_task_10ms();
+      }
+      restart_wdt();
+   }
+}

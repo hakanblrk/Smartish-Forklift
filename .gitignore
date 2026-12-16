@@ -1,0 +1,29 @@
+# CCS C derleme çıktıları
+*.hex
+*.cof
+*.cod
+*.lst
+*.err
+*.sym
+*.esym
+*.xsym
+*.sta
+*.STA
+*.tre
+*.o
+*.osym
+*.mcs
+*.ccsload
+*.ccssiow
+
+# Proteus yedek/geçici dosyaları
+*.pdsbak
+*.DBK
+*.SDF
+Last Loaded *.pdsprj
+*.workspace
+
+# Windows / editör
+Thumbs.db
+desktop.ini
+.vscode/
