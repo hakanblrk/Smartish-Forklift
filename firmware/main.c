@@ -54,13 +54,16 @@ void main(void)
    io_init();
    ui_init();
    timebase_init();
-   ui_lamp_test();
 
    // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
-   //    bu yuzden yalniz kurulumda kullanilir.
+   //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
+   //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
+   //    satir olarak terminalde gorunur.
    printf("BOOT,FW=M0,RST=");
    power_print_reset_cause(g_reset_cause);
    printf("\r\n");
+
+   ui_lamp_test();
 
    // 4) Watchdog'u calisma degerine al: 18 ms x 8 = ~144 ms (nominal).
    //    Once sayac sifirlanir ki on bolucu degisirken erken tasma olmasin.

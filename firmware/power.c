@@ -18,9 +18,19 @@
 //   TO=0                 -> watchdog reseti
 //   TO=1, PD=0           -> uykudayken reset butonu
 //   hepsi 1              -> calisirken reset butonu
+// Teshis icin ham degerler: acilis satirinda yazdirilir (M0 teshisi).
+// Yalniz ilgili bitler tutulur: STATUS & 0x18 -> TO(0x10), PD(0x08);
+// PCON & 0x03 -> POR(0x02), BOR(0x01). Bit 1 ise "olmadi", 0 ise "oldu".
+int8 g_rst_status_raw;
+int8 g_rst_pcon_raw;
+
 int8 power_read_reset_cause(void)
 {
    int8 cause;
+
+   // Bitler degistirilmeden once ham halleri saklanir.
+   g_rst_status_raw = REG_STATUS & 0x18;
+   g_rst_pcon_raw   = REG_PCON & 0x03;
 
    if (!PCON_POR)
       cause = RST_POR;
@@ -51,4 +61,6 @@ void power_print_reset_cause(int8 cause)
       case RST_MCLR_SLEEP: printf("MCLRS"); break;
       default:             printf("?");     break;
    }
+   // Ham bitler: ornek ",STA=18,PCON=00" -> TO=1, PD=1, POR=0 (guc acilisi)
+   printf(",STA=%02X,PCON=%02X", g_rst_status_raw, g_rst_pcon_raw);
 }
