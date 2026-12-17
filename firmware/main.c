@@ -4,11 +4,13 @@
 //
 // Asama M0: fuse'lar, Timer2 zaman tabani (PIN_TICK), watchdog,
 //           LED gorevi, USART'tan acilis satiri.
+// Asama M1: RDA/TBE kesmeleri, halka tamponlar, komut ayristirici.
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
 #include "power.c"
 #include "ui.c"
+#include "comm.c"
 
 int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
 
@@ -59,7 +61,7 @@ void main(void)
    //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
    //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
    //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M0,RST=");
+   printf("BOOT,FW=M1,RST=");
    power_print_reset_cause(g_reset_cause);
    printf("\r\n");
 
@@ -72,13 +74,19 @@ void main(void)
    restart_wdt();
    setup_wdt(WDT_144MS);
 
-   // 5) Kurulum bitti, kesmeler acilir.
+   // 5) Haberlesme en son baslatilir, ardindan kesmeler acilir. Kurulum
+   //    sirasinda gelen baytlar donanimda (en fazla 2) bekler; fazlasi
+   //    OERR'e yol acar, onu da ilk RDA kesmesi temizler (comm.c).
+   //    Bundan sonra seri porta yalniz comm_putc ile yazilir; blok eden
+   //    printf() bir daha kullanilmaz.
+   comm_init();
    enable_interrupts(GLOBAL);
 
    // 6) Ana dongu: hicbir gorev bloklamaz; her biri isi varsa yapar, yoksa
    //    hemen doner. Watchdog yalniz burada, turun SONUNDA beslenir (C4):
    //    bir gorev takilirsa bu satira ulasilamaz ve watchdog resetler.
    while (TRUE) {
+      comm_task();               // her turda: komutlara hizli cevap
       if (tb_take_10ms()) {
          ui_task_10ms();
       }

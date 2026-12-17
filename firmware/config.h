@@ -29,8 +29,14 @@
 #use delay(clock=20000000)
 
 // USART: 9600 8N1. 20 MHz'de BRGH=1, SPBRG=129 -> 9615 bps (%0.16 hata).
-// ERRORS: tasma (OERR) olursa CCS aliciyi kendisi sifirlar, port kilitlenmez.
-#use rs232(baud=9600, xmit=PIN_C6, rcv=PIN_C7, bits=8, parity=N, stop=1, ERRORS)
+// ERRORS secenegi yok: getc() kullanilmiyor; alma hatalari (OERR, FERR)
+// comm.c'deki RDA kesmesinde register uzerinden elle yonetiliyor.
+#use rs232(baud=9600, xmit=PIN_C6, rcv=PIN_C7, bits=8, parity=N, stop=1)
+
+// Kesme onceligi: CCS'nin kesme dagiticisi bayraklara bu sirayla bakar.
+// Zaman tabani ilk sirada: 1 ms'lik tick'in kaymasi en az bu kesmede kabul
+// edilebilir. (M3'te TIMER1, M5'te RB eklenecek.)
+#priority TIMER2, RDA, TBE
 
 // fast_io: output_x() her cagrida TRIS yazmasin. Pin yonleri io_init()'te
 // bir kez, asagidaki TRIS_x_INIT degerleriyle kurulur. Boylece ISR icindeki
@@ -106,6 +112,13 @@
 #bit  PCON_BOR    = REG_PCON.0     // 0 = brown-out reseti (yazilim 1 yapar)
 #byte REG_PORTD   = 0x08
 #bit  ISR_PROBE_BIT = REG_PORTD.7  // PIN_ISR_PROBE; tek komutla (BSF/BCF)
+// USART (comm.c kesmeleri kullanir)
+#byte REG_RCSTA   = 0x18
+#bit  RCSTA_CREN  = REG_RCSTA.4    // 1 = alici acik
+#bit  RCSTA_FERR  = REG_RCSTA.2    // 1 = cerceve hatasi (stop biti yok)
+#bit  RCSTA_OERR  = REG_RCSTA.1    // 1 = tasma, alici durdu
+#byte REG_TXREG   = 0x19           // gonderilecek bayt buraya yazilir
+#byte REG_RCREG   = 0x1A           // alinan bayt buradan okunur
 
 // ---------------------------------------------------------------------
 // Sabitler
@@ -121,5 +134,24 @@
 #define RST_WDT         2   // watchdog tasmasi (ana dongu takildi)
 #define RST_MCLR        3   // reset butonu (calisirken)
 #define RST_MCLR_SLEEP  4   // reset butonu (uykudayken)
+
+// Haberlesme tamponlari. Boyutlar 2'nin kuvveti: basa donme "& (N-1)".
+// RX 32: 9600 bps'de 32 bayt ~33 ms eder; ana dongu bundan cok sik doner.
+// TX 64: en uzun cevap (~26 bayt) iki kez sigar.
+#define RX_BUF_SIZE     32
+#define TX_BUF_SIZE     64
+#define TX_RESERVE      32  // yeni satir islemek icin gereken bos TX yeri
+#define LINE_MAX        16  // bir komut satirinin en fazla karakteri
+
+// Cevap kodlari (docs/PROTOCOL.md ile birebir ayni)
+#define ER_NONE         0   // "OK"
+#define ER_UNKNOWN      1   // tanimsiz komut
+#define ER_RANGE        2   // aralik disi / eksik deger
+#define ER_TOOLONG      3   // satir 16 karakterden uzun
+#define ER_DENIED       4   // su an izin yok (henuz yok, homing yok, kilit)
+#define ER_FAULT        5   // aktif ariza var
+#define ER_SILENT       0xFF // cevap komutun kendisi tarafindan yazildi
+
+#define DRIVE_SPEED_DEFAULT 60  // surus hizi % (fabrika degeri, M4'te EEPROM)
 
 #endif

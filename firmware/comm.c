@@ -1,0 +1,294 @@
+// =====================================================================
+// comm.c : Bluetooth (USART) haberlesmesi
+//
+//  Alma  : RDA kesmesi gelen her bayti RX halka tamponuna yazar.
+//  Gonder: Cevaplar TX halka tamponuna yazilir; TBE kesmesi ("gonderme
+//          yazmaci bos") her geldiginde tampondan bir bayt gonderir.
+//          Boylece ana dongu 9600 bps'yi (~1 ms/karakter) hic beklemez.
+//  Satir : Ana dongu RX tamponundan karakterleri alir, satiri toplar,
+//          satir bitince ayristirir ve cevabi TX tamponuna yazar.
+//
+// HALKA TAMPON (ikisi de ayni mantik):
+//   head = yazanin siradaki yeri, tail = okuyanin siradaki yeri.
+//   head == tail          -> tampon bos
+//   (head + 1) == tail    -> tampon dolu (bir yer bilerek bos birakilir,
+//                            yoksa "dolu" ile "bos" ayirt edilemez)
+//   Boyut 2'nin kuvveti oldugu icin basa donme "& (BOYUT-1)" ile yapilir:
+//   31 + 1 = 32 -> 32 & 31 = 0.
+//   head'i yalniz yazan, tail'i yalniz okuyan degistirir ve ikisi de 8 bit
+//   (tek komutta okunur). Bu yuzden kesme kapatmaya gerek yoktur.
+// =====================================================================
+
+// ---------------------------------------------------------------------
+// RX halka tamponu (yazan: RDA ISR, okuyan: ana dongu)
+// ---------------------------------------------------------------------
+volatile int8 rx_buf[RX_BUF_SIZE];
+volatile int8 rx_head = 0;
+volatile int8 rx_tail = 0;
+volatile int8 g_rx_lost = 0;     // kaybolan bayt sayisi (tampon dolu/OERR);
+                                 // 255'te durur, basa donup sifir gorunmez
+
+// ---------------------------------------------------------------------
+// TX halka tamponu (yazan: ana dongu, okuyan: TBE ISR)
+// ---------------------------------------------------------------------
+volatile int8 tx_buf[TX_BUF_SIZE];
+volatile int8 tx_head = 0;
+volatile int8 tx_tail = 0;
+
+// ---------------------------------------------------------------------
+// Satir toplama (yalniz ana dongu kullanir)
+// ---------------------------------------------------------------------
+char  line[LINE_MAX + 1];        // +1: sona konan 0 (dizgi sonu) icin
+int8  line_len = 0;
+int1  line_too_long = FALSE;     // satir 16'yi astiysa sonuna kadar yut
+
+// Surus hizi % (V komutu). M2'de drive.c'ye, M4'te EEPROM'a tasinacak.
+int8  g_drive_speed = DRIVE_SPEED_DEFAULT;
+
+// =====================================================================
+// Kesmeler
+// =====================================================================
+
+// RDA: alma yazmacinda bayt var. Yalniz tampona yazar, ayristirmaz (B4).
+// getc() yerine RCREG dogrudan okunur: hata bitleri burada elle
+// yonetilir ve ISR icinde CCS'nin bekleyen fonksiyonu cagrilmaz.
+#int_rda
+void rda_isr(void)
+{
+   int8 c, next;
+   int1 framing_err;
+
+   framing_err = RCSTA_FERR;     // FERR, RCREG okunmadan ONCE okunmali
+   c = REG_RCREG;                // okumak RCIF bayragini temizler
+
+   // OERR: ana yazmac tasarsa USART yeni bayt almayi DURDURUR. Temizlemenin
+   // tek yolu alicinin kapatilip acilmasidir; yapilmazsa haberlesme
+   // kalici olarak kilitlenir (C6).
+   if (RCSTA_OERR) {
+      RCSTA_CREN = 0;
+      RCSTA_CREN = 1;
+      if (g_rx_lost < 255) g_rx_lost++;
+   }
+
+   if (framing_err)
+      return;                    // bozuk bayt (gurultu, hiz uyusmazligi): at
+
+   next = (rx_head + 1) & (RX_BUF_SIZE - 1);
+   if (next != rx_tail) {
+      rx_buf[rx_head] = c;
+      rx_head = next;
+   } else {
+      if (g_rx_lost < 255) g_rx_lost++;   // tampon dolu: bayt kaybedildi
+   }
+}
+
+// TBE: gonderme yazmaci bos, yeni bayt yazilabilir.
+#int_tbe
+void tbe_isr(void)
+{
+   if (tx_tail != tx_head) {
+      REG_TXREG = tx_buf[tx_tail];
+      tx_tail = (tx_tail + 1) & (TX_BUF_SIZE - 1);
+   } else {
+      // Gonderilecek bir sey yok. TXIF bayragi yazmac bos oldugu surece
+      // 1 kalir; kesme kapatilmazsa ISR durmadan tekrar tekrar calisir.
+      disable_interrupts(INT_TBE);
+   }
+}
+
+// =====================================================================
+// Gonderme tarafi (ana dongu)
+// =====================================================================
+
+// TX tamponunda kac bayt bos yer var.
+int8 comm_tx_free(void)
+{
+   return (tx_tail - tx_head - 1) & (TX_BUF_SIZE - 1);
+}
+
+// Bir karakteri TX tamponuna koyar. printf(comm_putc, ...) seklinde
+// kullanilir: CCS printf'i bicimlendirir, her karakteri bu fonksiyona verir.
+// Siralama onemli: once bayt yazilir, sonra head ilerler, en son kesme
+// acilir. ISR araya girerse ya bu bayti gorur ya da hic gormez; yarim
+// yazilmis bir bayti asla gondermez.
+void comm_putc(char c)
+{
+   int8 next;
+
+   next = (tx_head + 1) & (TX_BUF_SIZE - 1);
+   if (next == tx_tail)
+      return;                    // dolu: olmamali, comm_task yer ayirir
+   tx_buf[tx_head] = c;
+   tx_head = next;
+   enable_interrupts(INT_TBE);
+}
+
+// "OK" ya da "ER,<n>" cevabi.
+void comm_reply(int8 code)
+{
+   if (code == ER_NONE)
+      printf(comm_putc, "OK\r\n");
+   else
+      printf(comm_putc, "ER,%u\r\n", code);
+}
+
+// =====================================================================
+// Komutlar
+// =====================================================================
+
+// "?" : durum satiri. Alanlar M2-M6'da gercek degerlerle dolacak;
+// simdilik bicim sabit (bkz. docs/PROTOCOL.md).
+void cmd_status(void)
+{
+   printf(comm_putc, "ST,READY,0,0,0,E00\r\n");
+}
+
+// "V<0-100>" : surus hizi %.
+// V'den sonra rakam yoksa bu bir V komutu degildir (ER,1). Rakam varsa
+// ama deger kotuyse (bos, 3 haneden uzun, harf karisik, 100'den buyuk)
+// aralik disidir (ER,2).
+int8 cmd_speed(void)
+{
+   int16 val;      // 3 haneye kadar (999) tasmadan sigsin diye 16 bit
+   int8  i;
+
+   if (line_len == 1)
+      return ER_RANGE;                       // "V" tek basina: deger yok
+   if (line[1] < '0' || line[1] > '9')
+      return ER_UNKNOWN;                     // "VX" gibi: tanimsiz
+   if (line_len > 4)
+      return ER_RANGE;                       // "V1000" ve uzunu
+
+   val = 0;
+   for (i = 1; i < line_len; i++) {
+      if (line[i] < '0' || line[i] > '9')
+         return ER_RANGE;                    // "V5X" gibi
+      val = val * 10 + (line[i] - '0');
+   }
+   if (val > 100)
+      return ER_RANGE;
+
+   g_drive_speed = (int8)val;
+   return ER_NONE;
+}
+
+// "R1-R3" (rafa git) ve "S1-S3" (rafa kaydet): numara kontrolu.
+// Raf hafizasi M4'te gelecek; gecerli numaraya simdilik ER,4.
+int8 cmd_rack(void)
+{
+   if (line_len != 2 || line[1] < '0' || line[1] > '9')
+      return ER_UNKNOWN;
+   if (line[1] < '1' || line[1] > '3')
+      return ER_RANGE;                       // "R0", "R4" ...
+   return ER_DENIED;
+}
+
+// Toplanan satiri yorumlar ve cevabi doner. Once ilk harfe, sonra
+// uzunluga ve geri kalan harflere bakilir (iki seviyeli secim).
+// Henuz yazilmamis islevler ER_DENIED ("su an izin yok") doner.
+int8 comm_execute(void)
+{
+   switch (line[0]) {
+      case '?':
+         if (line_len != 1) return ER_UNKNOWN;
+         cmd_status();
+         return ER_SILENT;                   // cevap zaten yazildi
+
+      case 'V':
+         return cmd_speed();
+
+      case 'R':
+      case 'S':
+         return cmd_rack();
+
+      case 'D':                              // DF DB DL DR DS (M2)
+         if (line_len != 2) return ER_UNKNOWN;
+         if (line[1] == 'F' || line[1] == 'B' || line[1] == 'L' ||
+             line[1] == 'R' || line[1] == 'S')
+            return ER_DENIED;
+         return ER_UNKNOWN;
+
+      case 'L':                              // LU LD LX (M3), LOG LOGC (M5)
+         if (line_len == 2 &&
+             (line[1] == 'U' || line[1] == 'D' || line[1] == 'X'))
+            return ER_DENIED;
+         if (line_len >= 3 && line_len <= 4 &&
+             line[1] == 'O' && line[2] == 'G' &&
+             (line_len == 3 || line[3] == 'C'))
+            return ER_DENIED;
+         return ER_UNKNOWN;
+
+      case 'H':                              // homing (M3)
+      case 'X':                              // acil durdurma (M5)
+      case 'C':                              // ariza temizle (M5)
+         if (line_len != 1) return ER_UNKNOWN;
+         return ER_DENIED;
+
+      case 'F':                              // FR: fabrika ayari (M4)
+         if (line_len == 2 && line[1] == 'R') return ER_DENIED;
+         return ER_UNKNOWN;
+   }
+   return ER_UNKNOWN;
+}
+
+// =====================================================================
+// Gorev ve kurulum
+// =====================================================================
+
+// Her ana dongu turunda cagrilir. RX tamponundaki karakterleri satira
+// ekler, satir bitince komutu calistirir. Bloklamaz.
+//
+// Akis kontrolu: TX tamponunda en uzun cevaba yetecek yer yoksa yeni
+// karakter alinmaz; karakterler RX tamponunda bir sonraki turu bekler.
+// Boylece comm_putc hicbir zaman beklemek ya da cevap kirpmak zorunda
+// kalmaz.
+void comm_task(void)
+{
+   int8 c;
+   int8 result;
+
+   while (rx_tail != rx_head && comm_tx_free() >= TX_RESERVE) {
+      c = rx_buf[rx_tail];
+      rx_tail = (rx_tail + 1) & (RX_BUF_SIZE - 1);
+
+      // Satir sonu: hem '\n' hem '\r' kabul edilir. Telefon "\r\n"
+      // gonderirse '\r' satiri bitirir, ardindan gelen '\n' bos satir
+      // olur ve sessizce yok sayilir. Proteus terminali Enter'da yalniz
+      // '\r' gonderir; o da boylece calisir.
+      if (c == '\n' || c == '\r') {
+         if (line_too_long) {
+            comm_reply(ER_TOOLONG);
+         } else if (line_len > 0) {
+            line[line_len] = 0;
+            result = comm_execute();
+            if (result != ER_SILENT)
+               comm_reply(result);
+         }
+         // bos satir: cevap yok
+         line_len = 0;
+         line_too_long = FALSE;
+         continue;
+      }
+
+      if (line_len < LINE_MAX) {
+         if (c >= 'a' && c <= 'z')
+            c -= 32;                         // kucuk harfi buyuge cevir
+         line[line_len++] = c;
+      } else {
+         line_too_long = TRUE;               // fazlasi saklanmaz, satir sonu beklenir
+      }
+   }
+}
+
+// Alma kesmesini acar. TBE kesmesi burada acilmaz: gonderilecek bayt
+// geldiginde comm_putc acar. GIE main'de acilir.
+void comm_init(void)
+{
+   rx_head = 0;
+   rx_tail = 0;
+   tx_head = 0;
+   tx_tail = 0;
+   line_len = 0;
+   line_too_long = FALSE;
+   enable_interrupts(INT_RDA);
+}
