@@ -42,9 +42,6 @@ char  line[LINE_MAX + 1];        // +1: sona konan 0 (dizgi sonu) icin
 int8  line_len = 0;
 int1  line_too_long = FALSE;     // satir 16'yi astiysa sonuna kadar yut
 
-// Surus hizi % (V komutu). M2'de drive.c'ye, M4'te EEPROM'a tasinacak.
-int8  g_drive_speed = DRIVE_SPEED_DEFAULT;
-
 // =====================================================================
 // Kesmeler
 // =====================================================================
@@ -183,6 +180,22 @@ int8 cmd_rack(void)
    return ER_DENIED;
 }
 
+// "DF" "DB" "DL" "DR" : hareket (tekrarlanir, deadman'i yeniler)
+// "DS"                : hemen dur
+int8 cmd_drive(void)
+{
+   if (line_len != 2)
+      return ER_UNKNOWN;
+   switch (line[1]) {
+      case 'F': drive_command(DRV_FWD);   return ER_NONE;
+      case 'B': drive_command(DRV_BACK);  return ER_NONE;
+      case 'L': drive_command(DRV_LEFT);  return ER_NONE;
+      case 'R': drive_command(DRV_RIGHT); return ER_NONE;
+      case 'S': drive_stop();             return ER_NONE;
+   }
+   return ER_UNKNOWN;
+}
+
 // Toplanan satiri yorumlar ve cevabi doner. Once ilk harfe, sonra
 // uzunluga ve geri kalan harflere bakilir (iki seviyeli secim).
 // Henuz yazilmamis islevler ER_DENIED ("su an izin yok") doner.
@@ -201,12 +214,8 @@ int8 comm_execute(void)
       case 'S':
          return cmd_rack();
 
-      case 'D':                              // DF DB DL DR DS (M2)
-         if (line_len != 2) return ER_UNKNOWN;
-         if (line[1] == 'F' || line[1] == 'B' || line[1] == 'L' ||
-             line[1] == 'R' || line[1] == 'S')
-            return ER_DENIED;
-         return ER_UNKNOWN;
+      case 'D':                              // surus (drive.c)
+         return cmd_drive();
 
       case 'L':                              // LU LD LX (M3), LOG LOGC (M5)
          if (line_len == 2 &&

@@ -2,7 +2,7 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M1 (2026-12-18). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M2 (2026-12-18). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
 
 ## Bağlantı
 
@@ -39,9 +39,9 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 | Komut | Anlamı | Cevap | Durum |
 |---|---|---|---|
 | `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M1 ✔ (alanlar sabit) |
-| `V<0-100>` | Sürüş hızı % | `OK` / `ER,2` | M1 ✔ (RAM'de; EEPROM M4) |
-| `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` | M2 (şimdilik `ER,4`) |
-| `DS` | Sürüşü durdur | `OK` | M2 (şimdilik `ER,4`) |
+| `V<0-100>` | Sürüş hızı % (ileri/geri doluluk = V × 10, yerinde dönüş = V × 7) | `OK` / `ER,2` | M2 ✔ (RAM'de; EEPROM M4) |
+| `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` | M2 ✔ |
+| `DS` | Sürüşü hemen durdur | `OK` | M2 ✔ |
 | `LU` `LD` | Asansör jog yukarı / aşağı (tekrarlanır) | `OK` | M3 (şimdilik `ER,4`) |
 | `LX` | Asansörü durdur | `OK` | M3 (şimdilik `ER,4`) |
 | `H` | Homing | `OK` | M3 (şimdilik `ER,4`) |
@@ -63,6 +63,14 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
   - `R1`-`R3`, `S1`-`S3` geçerli
   - `R0`, `R4`, `S9` → `ER,2`
   - `R`, `RX`, `R12` → `ER,1`
+
+## Sürüş davranışı (basılı tutma)
+
+- Uygulama sürüş butonu basılı olduğu sürece `DF`/`DB`/`DL`/`DR` komutunu **150 ms'de bir** tekrarlar. Buton bırakılınca `DS` gönderir.
+- **Deadman:** Forklift 500 ms boyunca hareket komutu almazsa kendiliğinden durur. Bağlantı koparsa araç kaçmaz. Yalnız sürüş komutları süreyi yeniler; `?` gibi komutlar yenilemez.
+- **Yumuşak kalkış:** Hız her 10 ms'de en fazla 40 birim (PWM 0-1000 ölçeğinde) artar. Tam hıza yaklaşık 250 ms'de çıkılır. Yavaşlama ve durma anında olur.
+- **Yön değişimi:** Hareket halindeyken başka bir yön (ya da dur) gelirse motorlar önce 50 ms serbest bırakılır, sonra yeni yöne sıfırdan kalkılır.
+- **Durma:** Motorlar serbest bırakılır (PWM 0, IN1-IN4 LOW); fren yapılmaz.
 
 ## Durum satırı
 

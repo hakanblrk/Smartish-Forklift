@@ -152,6 +152,11 @@
 #define ER_FAULT        5   // aktif ariza var
 #define ER_SILENT       0xFF // cevap komutun kendisi tarafindan yazildi
 
+// Surus (drive.c)
 #define DRIVE_SPEED_DEFAULT 60  // surus hizi % (fabrika degeri, M4'te EEPROM)
+#define DRIVE_DEADMAN_10MS  50  // 50 x 10 ms = 500 ms komut gelmezse dur
+#define DRIVE_PAUSE_10MS    5   // yon degisiminde 5 x 10 ms = 50 ms bekle
+#define DRIVE_RAMP_STEP     40  // her 10 ms'de en fazla +40 doluluk:
+                                // 0 -> 1000 yaklasik 250 ms'de
 
 #endif

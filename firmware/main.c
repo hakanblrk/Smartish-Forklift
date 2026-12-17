@@ -5,11 +5,13 @@
 // Asama M0: fuse'lar, Timer2 zaman tabani (PIN_TICK), watchdog,
 //           LED gorevi, USART'tan acilis satiri.
 // Asama M1: RDA/TBE kesmeleri, halka tamponlar, komut ayristirici.
+// Asama M2: surus motorlari, PWM hiz, yumusak kalkis, deadman.
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
 #include "power.c"
 #include "ui.c"
+#include "drive.c"     // comm.c'den once: komutlar drive_* cagirir
 #include "comm.c"
 
 int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
@@ -56,12 +58,13 @@ void main(void)
    io_init();
    ui_init();
    timebase_init();
+   drive_init();                 // PWM Timer2'ye bagli: timebase'den sonra
 
    // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
    //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
    //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
    //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M1,RST=");
+   printf("BOOT,FW=M2,RST=");
    power_print_reset_cause(g_reset_cause);
    printf("\r\n");
 
@@ -88,6 +91,7 @@ void main(void)
    while (TRUE) {
       comm_task();               // her turda: komutlara hizli cevap
       if (tb_take_10ms()) {
+         drive_task_10ms();      // deadman, yon degisimi, rampa
          ui_task_10ms();
       }
       restart_wdt();
