@@ -24,7 +24,7 @@
 #define DRV_LEFT   3
 #define DRV_RIGHT  4
 
-int8  g_drive_speed = DRIVE_SPEED_DEFAULT;  // V komutu (%), M4'te EEPROM
+int8  g_drive_speed = DRIVE_SPEED_DEFAULT;  // V komutu (%); acilista storage_init EEPROM'dan yukler
 
 int8  drv_state    = DRV_STOP;  // pinlere su an uygulanan yon
 int8  drv_cmd      = DRV_STOP;  // istenen yon (son komut)

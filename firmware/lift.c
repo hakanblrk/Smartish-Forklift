@@ -22,7 +22,7 @@
 #define LIFT_HOMING_FAST_DOWN  2   // limiti 8 mm/s ile ara
 #define LIFT_HOMING_BACKOFF    3   // limit bulundu: 2 mm yukari
 #define LIFT_HOMING_SLOW_DOWN  4   // limiti 2 mm/s ile tekrar bul
-#define LIFT_MOVING            5   // G (ve M4'te raf) hareketi
+#define LIFT_MOVING            5   // G ya da raf (R) hareketi
 #define LIFT_JOG               6   // LU/LD basili tutma
 #define LIFT_HOLD              7   // homing yapildi, yerinde duruyor
 #define LIFT_FAULT             8   // E01/E02: hareket yok, surucu acik
@@ -48,7 +48,7 @@ int16 lift_vmax = 0;                     // bu hareketin tavan hizi
 int16 lift_wait = 0;                     // limit birakilma bekleme, 10 ms
 int8  lift_jog_up = 0;                   // jog yonu, 1 = yukari
 int8  lift_jog_deadman = 0;              // kalan jog suresi, 10 ms
-int8  lift_hold_limit_cnt = 0;           // HOLD'da limit HIGH sayaci
+int8  lift_limit_cnt = 0;                // limit HIGH ardisik olcum sayaci (E01)
 
 // =====================================================================
 // Kesmeler
@@ -259,6 +259,21 @@ void lift_task_10ms(void)
    limit = input(PIN_LIMIT);             // 1 = basili ya da kablo kopuk
    lift_ramp_10ms();
 
+   // Kablo izleme (homing yapilmis durumlarda): catal 5 mm ustundeyken
+   // limit iki ardisik olcumde (20 ms) HIGH ise E01. Tek olcum gurultuyle
+   // tetiklenmesin. RB kesmesi yalniz DEGISIMI yakalar; hareket basinda
+   // limit zaten HIGH ise (kablo onceden kopmus) kesme gelmez. Bu yuzden
+   // seviye hareket sirasinda da burada denetlenir.
+   if (lift_state == LIFT_MOVING || lift_state == LIFT_JOG ||
+       lift_state == LIFT_HOLD) {
+      if (limit && lift_get_pos() > LIFT_E01_MIN_STEPS) {
+         if (++lift_limit_cnt >= 2)
+            lift_enter_fault(FAULT_E01);   // durum FAULT: switch atlanir
+      } else {
+         lift_limit_cnt = 0;
+      }
+   }
+
    switch (lift_state) {
 
    case LIFT_IDLE:                       // homing komutu bekleniyor
@@ -350,15 +365,7 @@ void lift_task_10ms(void)
       }
       break;
 
-   // Dururken de kablo izlenir: 5 mm ustunde iki ardisik olcumde
-   // (20 ms) limit HIGH ise E01. Tek olcum gurultuyle tetiklenmesin.
-   case LIFT_HOLD:
-      if (limit && lift_get_pos() > LIFT_E01_MIN_STEPS) {
-         if (++lift_hold_limit_cnt >= 2)
-            lift_enter_fault(FAULT_E01);
-      } else {
-         lift_hold_limit_cnt = 0;
-      }
+   case LIFT_HOLD:                       // kablo izleme yukarida
       break;
    }
 
@@ -377,7 +384,7 @@ int8 lift_cmd_home(void)
    output_low(PIN_STEP_EN);              // surucu aktif (tork var)
    lift_homed = 0;
    lift_fault_code = FAULT_NONE;
-   lift_hold_limit_cnt = 0;
+   lift_limit_cnt = 0;
    lift_set_pos(0);                      // gecici sifir: bagil hareket icin
 
    if (input(PIN_LIMIT)) {               // zaten basili (ya da kopuk)
@@ -421,8 +428,9 @@ int8 lift_cmd_jog(int8 up)
    return ER_NONE;
 }
 
-// G<mm>: verilen yukseklige git. mm araligi (0-150) comm.c'de denetlenir.
-int8 lift_cmd_goto(int16 mm)
+// G ve R'nin ortak kismi: catal duruyorsa hedefe 15 mm/s ile git.
+// target: adim, 0-7500 (cagiran denetler).
+int8 lift_start_move(int16 target)
 {
    int8 r;
 
@@ -432,7 +440,59 @@ int8 lift_cmd_goto(int16 mm)
    if (lift_state != LIFT_HOLD)
       return ER_DENIED;                  // jog ya da baska hareket var
    lift_state = LIFT_MOVING;
-   lift_move_to((signed int16)(mm * LIFT_STEPS_PER_MM), LIFT_V_NORMAL, TRUE);
+   lift_move_to((signed int16)target, LIFT_V_NORMAL, TRUE);
+   return ER_NONE;
+}
+
+// G<mm>: verilen yukseklige git. mm araligi (0-150) comm.c'de denetlenir.
+// Son hedef raf 0 olur: enerji donunce catal kayitli olmayan bir
+// yukseklige degil, home'da kalir.
+int8 lift_cmd_goto(int16 mm)
+{
+   int8 r;
+
+   r = lift_start_move(mm * LIFT_STEPS_PER_MM);
+   if (r == ER_NONE)
+      storage_set_last_rack(0);
+   return r;
+}
+
+// R<n>: kayitli rafa git. Raf kaydedilmemisse (RACK_EMPTY) ya da kayit
+// 150 mm'den buyukse (bozuk deger) ER,4. Kabul edilince son hedef raf
+// EEPROM'a yazilir: enerji donunce catal bu rafa geri cikar (M6).
+int8 lift_cmd_rack_go(int8 n)
+{
+   int16 target;
+   int8 r;
+
+   r = lift_check_ready();
+   if (r != ER_NONE)
+      return r;
+   target = storage_get_rack(n);
+   if (target > LIFT_MAX_STEPS)
+      return ER_DENIED;                  // raf kaydedilmemis
+   r = lift_start_move(target);
+   if (r == ER_NONE)
+      storage_set_last_rack(n);
+   return r;
+}
+
+// S<n>: catalin su anki yuksekligini rafa kaydet. Yalniz catal homing
+// yapilmis ve duruyorken: hareket halindeki konum anlamli bir kayit olmaz.
+int8 lift_cmd_rack_save(int8 n)
+{
+   signed int16 pos;
+   int8 r;
+
+   r = lift_check_ready();
+   if (r != ER_NONE)
+      return r;
+   if (lift_state != LIFT_HOLD)
+      return ER_DENIED;
+   pos = lift_get_pos();
+   if (pos < 0 || pos > LIFT_MAX_STEPS)
+      return ER_DENIED;                  // olmamali; yine de kayda gecmesin
+   storage_set_rack(n, (int16)pos);
    return ER_NONE;
 }
 

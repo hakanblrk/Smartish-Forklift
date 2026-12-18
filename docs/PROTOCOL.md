@@ -2,7 +2,7 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M3 (2026-12-18). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M4 (2026-12-19). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
 
 ## Bağlantı
 
@@ -39,16 +39,16 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 | Komut | Anlamı | Cevap | Durum |
 |---|---|---|---|
 | `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M3 ✔ (durum, konum, arıza gerçek) |
-| `V<0-100>` | Sürüş hızı % (ileri/geri doluluk = V × 10, yerinde dönüş = V × 7) | `OK` / `ER,2` | M2 ✔ (RAM'de; EEPROM M4) |
+| `V<0-100>` | Sürüş hızı % (ileri/geri doluluk = V × 10, yerinde dönüş = V × 7) | `OK` / `ER,2` | M4 ✔ (EEPROM'a kaydedilir) |
 | `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` | M2 ✔ |
 | `DS` | Sürüşü hemen durdur | `OK` | M2 ✔ |
 | `LU` `LD` | Asansör jog yukarı / aşağı, 5 mm/s (tekrarlanır) | `OK` / `ER,4` / `ER,5` | M3 ✔ |
 | `LX` | Asansörü yavaşlayarak durdur; homing sürüyorsa iptal | `OK` | M3 ✔ |
 | `H` | Homing (her durumdan; arızadan çıkış yolu) | `OK` | M3 ✔ |
 | `G<0-150>` | Çatalı verilen mm yüksekliğe götür, 15 mm/s | `OK` / `ER,2` / `ER,4` / `ER,5` | M3 ✔ |
-| `R1` `R2` `R3` | Kayıtlı rafa git | `OK` | M4 (şimdilik `ER,4`) |
-| `S1` `S2` `S3` | Şu anki yüksekliği rafa kaydet | `OK` | M4 (şimdilik `ER,4`) |
-| `FR` | Fabrika ayarı (demo) | `OK` | M4 (şimdilik `ER,4`) |
+| `R1` `R2` `R3` | Kayıtlı rafa git, 15 mm/s | `OK` / `ER,4` / `ER,5` | M4 ✔ |
+| `S1` `S2` `S3` | Çatalın şu anki yüksekliğini rafa kaydet (EEPROM) | `OK` / `ER,4` / `ER,5` | M4 ✔ |
+| `FR` | Fabrika ayarı (demo): imzayı bozar, **bir sonraki açılışta** fabrika ayarı yüklenir | `OK` | M4 ✔ |
 | `X` | Acil durdurma, `C` gelene kadar kilit | `OK` | M5 (şimdilik `ER,4`) |
 | `C` | Arızayı / acil durdurmayı temizle | `OK` | M5 (şimdilik `ER,4`) |
 | `LOG` | Arıza günlüğünü dök | kayıt satırları | M5 (şimdilik `ER,4`) |
@@ -93,32 +93,45 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 - **Dururken limit:** Çatal 5 mm'nin üstünde dururken limit 20 ms boyunca basılı görünürse `E01`.
 - **Arızada:** Hareket hemen durur, step sürücü açık kalır (çatal kendi ağırlığıyla kaymasın). Konum geçersiz sayılır; `LU`/`LD`/`G` `ER,5` döner. Çıkış yolu yeni bir `H` komutudur (M5'te `C` de eklenecek).
 
+## Raf hafızası ve kalıcı ayarlar
+
+- **Kaydetme:** Çatal jog ya da `G` ile istenen yüksekliğe getirilir, `S1`-`S3` ile kaydedilir. Yalnız homing yapılmış ve çatal dururken kabul edilir; hareket sırasında `ER,4`. Raf 0 mm olarak da kaydedilebilir.
+- **Gitme:** `R1`-`R3` çatalı kayıtlı yüksekliğe götürür. Kaydedilmemiş raf → `ER,4`. Kabul edilen raf numarası **son hedef raf** olarak saklanır; enerji dönünce çatal homing'den sonra bu rafa çıkar (M6).
+- **Son hedef raf:** `R<n>` ile `n` olur, `G` ile 0 olur (kayıtlı olmayan bir yüksekliğe enerji dönüşünde gidilmez). Jog ve `H` değiştirmez.
+- **EEPROM'a ne zaman yazılır:** Yalnız değer **değiştiğinde**: raf kaydı, `V` hızı, son hedef raf, açılışta sayaç. Aynı değer tekrar gelirse (ör. aynı yükseklikte ikinci `S1`) yazılmaz. Çatalın konumu hiçbir zaman yazılmaz.
+- **Yazma süresi:** Her bayt ~4 ms; firmware beklemeden, ana döngünün her turunda bir bayt yazar. Komutun `OK` cevabı yazma bitmeden gelir; birkaç bayt 20-50 ms içinde tamamlanır.
+- **`FR`:** Ayarlar hemen değişmez. Reset ya da enerji kesip verme sonrası açılış `EE=NEW` gösterir: raflar silinir, hız %60, son hedef 0. Arıza günlüğü (M5) silinmez.
+
 ## Durum satırı
 
 ```
 ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 ```
 
-| Alan | Açıklama | M3'teki değer |
+| Alan | Açıklama | M4'teki değer |
 |---|---|---|
 | `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` | `BOOT` (homing yapılmadı), `HOMING`, `READY`, `FAULT` (tam durum makinesi M6) |
 | `poz_mm` | Çatal yüksekliği, mm (adım / 50, kesirli kısım atılır) | Gerçek değer; homing sırasında geçici olarak eksi olabilir |
-| `hedef_raf` | Son hedef raf, 0 = home | `0` (M4) |
+| `hedef_raf` | Son hedef raf, 0 = home | Gerçek değer (EEPROM) |
 | `vbat_mV` | Pil gerilimi, mV | `0` (M5) |
 | `ariza` | Aktif arıza kodu, `E00` = arıza yok | `E01`, `E02` asansörden (tam liste M5) |
 
-M3 örnekleri: `ST,BOOT,0,0,0,E00` (açılış), `ST,READY,10,0,0,E00` (G10 sonrası), `ST,FAULT,0,0,0,E02`
+Örnekler: `ST,BOOT,0,2,0,E00` (açılış, son hedef raf 2), `ST,READY,10,0,0,E00` (G10 sonrası), `ST,FAULT,0,0,0,E02`
 
 ## Açılış satırı
 
 Her açılışta bir kez gönderilir:
 
 ```
-BOOT,FW=<aşama>,RST=<neden>,STA=<hex>,PCON=<hex>
+BOOT,FW=<aşama>,RST=<neden>,STA=<hex>,PCON=<hex>,EE=<OK|NEW>,N=<açılış>
 ```
 
 - `RST`: `POR` güç açılışı, `BOR` brown-out, `WDT` watchdog, `MCLR` reset butonu, `MCLRS` uykudayken reset butonu.
 - `STA`, `PCON`: reset nedeninin ham bitleri (teşhis için). `STA` = STATUS & 0x18 (TO, PD), `PCON` = PCON & 0x03 (POR, BOR).
+- `EE`: `OK` = ayarlar EEPROM'dan okundu; `NEW` = imza, sürüm ya da checksum geçersizdi, fabrika ayarı yüklendi (M5'te günlüğe E08).
+- `N`: açılış sayacı (EEPROM'da, her açılışta 1 artar).
+
+Örnek: `BOOT,FW=M4,RST=POR,STA=18,PCON=00,EE=OK,N=7`
 
 M6'da bunun yerine/yanına POST raporu gelecek (ör. `POST,EE=OK,LCD=NO,VB=7900`).
 

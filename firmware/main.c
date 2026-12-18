@@ -7,12 +7,14 @@
 // Asama M1: RDA/TBE kesmeleri, halka tamponlar, komut ayristirici.
 // Asama M2: surus motorlari, PWM hiz, yumusak kalkis, deadman.
 // Asama M3: asansor: Timer1 step, rampa, jog, homing, G komutu.
+// Asama M4: EEPROM ayarlari, raf kaydet/git, imza, fabrika ayari.
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
 #include "power.c"
 #include "ui.c"
 #include "drive.c"     // comm.c'den once: komutlar drive_* cagirir
+#include "storage.c"   // drive.c'den sonra (g_drive_speed), lift.c'den once
 #include "lift.c"      // comm.c'den once: komutlar lift_* cagirir
 #include "comm.c"
 
@@ -62,13 +64,15 @@ void main(void)
    timebase_init();
    drive_init();                 // PWM Timer2'ye bagli: timebase'den sonra
    lift_init();
+   storage_init();               // ayarlari oku; drive_init'ten sonra (hiz)
 
    // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
    //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
    //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
    //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M3,RST=");
+   printf("BOOT,FW=M4,RST=");
    power_print_reset_cause(g_reset_cause);
+   storage_print_boot();
    printf("\r\n");
 
    ui_lamp_test();
@@ -93,6 +97,7 @@ void main(void)
    //    bir gorev takilirsa bu satira ulasilamaz ve watchdog resetler.
    while (TRUE) {
       comm_task();               // her turda: komutlara hizli cevap
+      storage_task();            // her turda: varsa bir EEPROM baytini baslat
       if (tb_take_10ms()) {
          drive_task_10ms();      // deadman, yon degisimi, rampa
          lift_task_10ms();       // homing/jog durum makinesi, step rampasi

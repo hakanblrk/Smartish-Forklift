@@ -125,6 +125,15 @@
 // Step darbesi (lift.c Timer1 kesmesi): tek komutla BSF/BCF
 #bit  STEP_BIT    = REG_PORTD.4    // PIN_STEP
 #byte REG_RCREG   = 0x1A           // alinan bayt buradan okunur
+// EEPROM (storage.c). EECON2 fiziksel bir register degil: yalniz yazma
+// kilidini acan 0x55/0xAA dizisi icin kullanilir.
+#byte REG_EEDATA  = 0x10C          // yazilacak bayt
+#byte REG_EEADR   = 0x10D          // EEPROM adresi (0-255)
+#byte REG_EECON1  = 0x18C
+#bit  EECON1_EEPGD = REG_EECON1.7  // 0 = veri EEPROM'u, 1 = program flash
+#bit  EECON1_WREN  = REG_EECON1.2  // 1 = yazmaya izin
+#bit  EECON1_WR    = REG_EECON1.1  // 1 = yazma suruyor (donanim sifirlar)
+#byte REG_EECON2  = 0x18D
 
 // ---------------------------------------------------------------------
 // Sabitler
@@ -159,7 +168,7 @@
 #define ER_SILENT       0xFF // cevap komutun kendisi tarafindan yazildi
 
 // Surus (drive.c)
-#define DRIVE_SPEED_DEFAULT 60  // surus hizi % (fabrika degeri, M4'te EEPROM)
+#define DRIVE_SPEED_DEFAULT 60  // surus hizi % (fabrika degeri; calisan deger EEPROM'dan)
 #define DRIVE_DEADMAN_10MS  50  // 50 x 10 ms = 500 ms komut gelmezse dur
 #define DRIVE_PAUSE_10MS    5   // yon degisiminde 5 x 10 ms = 50 ms bekle
 #define DRIVE_RAMP_STEP     40  // her 10 ms'de en fazla +40 doluluk:
@@ -205,5 +214,26 @@
 #define FAULT_NONE            0
 #define FAULT_E01             1     // limit switch kopuk / tutarsiz
 #define FAULT_E02             2     // homing zaman asimi
+
+// ---------------------------------------------------------------------
+// EEPROM duzeni (storage.c). Ayar blogu 0x00-0x0C; RAM'de kopyasi tutulur.
+// 16 bitlik degerler once dusuk bayt (little endian).
+// ---------------------------------------------------------------------
+#define EE_ADDR_SIG       0x00  // imza: EE_SIGNATURE degilse EEPROM gecersiz
+#define EE_ADDR_VER       0x01  // duzen surumu: duzen degisirse artar
+#define EE_ADDR_RACK1     0x02  // raf 1-3 yuksekligi, adim (2'ser bayt)
+#define EE_ADDR_SPEED     0x08  // surus hizi %
+#define EE_ADDR_LAST      0x09  // son hedef raf (0 = home)
+#define EE_ADDR_BOOTS     0x0A  // acilis sayaci (2 bayt)
+#define EE_ADDR_SUM       0x0C  // checksum: 0x00-0x0B baytlarinin toplami
+#define EE_CFG_SIZE       13    // ayar blogunun bayt sayisi (0x00-0x0C)
+#define EE_ADDR_LOG_HEAD  0x10  // ariza gunlugu sirasi (M5)
+#define EE_ADDR_LOG       0x11  // ariza gunlugu: 10 kayit x 5 bayt (M5)
+
+#define EE_SIGNATURE      0xA5  // 1010 0101: bos (0xFF) ve sifir (0x00)
+                                // EEPROM'dan kolayca ayrilir
+#define EE_VERSION        1
+#define RACK_COUNT        3
+#define RACK_EMPTY        0xFFFF // kaydedilmemis raf (bos EEPROM degeri)
 
 #endif

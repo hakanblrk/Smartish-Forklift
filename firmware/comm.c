@@ -135,7 +135,7 @@ void comm_reply(int8 code)
 
 // "?" : durum satiri  ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 // Durum: homing yapilmadiysa BOOT, homing suruyorsa HOMING, ariza varsa
-// FAULT, aksi halde READY. Hedef raf (M4) ve pil (M5) simdilik 0.
+// FAULT, aksi halde READY. Hedef raf EEPROM kopyasindan; pil (M5) simdilik 0.
 void cmd_status(void)
 {
    printf(comm_putc, "ST,");
@@ -147,8 +147,9 @@ void cmd_status(void)
       printf(comm_putc, "BOOT");
    else
       printf(comm_putc, "READY");
-   printf(comm_putc, ",%ld,0,0,E%02u\r\n",
-          lift_get_pos() / LIFT_STEPS_PER_MM, lift_fault_code);
+   printf(comm_putc, ",%ld,%u,0,E%02u\r\n",
+          lift_get_pos() / LIFT_STEPS_PER_MM, storage_get_last_rack(),
+          lift_fault_code);
 }
 
 // Komut harfinden sonraki sayiyi (line[1..]) okur; V ve G kullanir.
@@ -180,7 +181,7 @@ int8 parse_value(int16 max)
    return ER_NONE;
 }
 
-// "V<0-100>" : surus hizi %.
+// "V<0-100>" : surus hizi %. Deger degistiyse EEPROM'a da yazilir.
 int8 cmd_speed(void)
 {
    int8 r;
@@ -189,6 +190,7 @@ int8 cmd_speed(void)
    if (r != ER_NONE)
       return r;
    g_drive_speed = (int8)cmd_value;
+   storage_set_speed(g_drive_speed);
    return ER_NONE;
 }
 
@@ -203,15 +205,20 @@ int8 cmd_goto(void)
    return lift_cmd_goto(cmd_value);
 }
 
-// "R1-R3" (rafa git) ve "S1-S3" (rafa kaydet): numara kontrolu.
-// Raf hafizasi M4'te gelecek; gecerli numaraya simdilik ER,4.
+// "R1-R3" (rafa git) ve "S1-S3" (rafa kaydet). Numara burada, izinler
+// (homing, hareket, kayitli raf) lift.c'de denetlenir.
 int8 cmd_rack(void)
 {
+   int8 n;
+
    if (line_len != 2 || line[1] < '0' || line[1] > '9')
       return ER_UNKNOWN;
    if (line[1] < '1' || line[1] > '3')
       return ER_RANGE;                       // "R0", "R4" ...
-   return ER_DENIED;
+   n = line[1] - '0';
+   if (line[0] == 'R')
+      return lift_cmd_rack_go(n);
+   return lift_cmd_rack_save(n);
 }
 
 // "DF" "DB" "DL" "DR" : hareket (tekrarlanir, deadman'i yeniler)
@@ -285,9 +292,10 @@ int8 comm_execute(void)
          if (line_len != 1) return ER_UNKNOWN;
          return ER_DENIED;
 
-      case 'F':                              // FR: fabrika ayari (M4)
-         if (line_len == 2 && line[1] == 'R') return ER_DENIED;
-         return ER_UNKNOWN;
+      case 'F':                              // FR: imzayi boz (storage.c)
+         if (line_len != 2 || line[1] != 'R') return ER_UNKNOWN;
+         storage_factory_request();
+         return ER_NONE;
    }
    return ER_UNKNOWN;
 }
