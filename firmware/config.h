@@ -33,10 +33,14 @@
 // comm.c'deki RDA kesmesinde register uzerinden elle yonetiliyor.
 #use rs232(baud=9600, xmit=PIN_C6, rcv=PIN_C7, bits=8, parity=N, stop=1)
 
-// Kesme onceligi: CCS'nin kesme dagiticisi bayraklara bu sirayla bakar.
-// Zaman tabani ilk sirada: 1 ms'lik tick'in kaymasi en az bu kesmede kabul
-// edilebilir. (M3'te TIMER1, M5'te RB eklenecek.)
-#priority TIMER2, RDA, TBE
+// Kesme onceligi: ayni anda birden fazla bayrak kuruluysa CCS'nin kesme
+// dagiticisi onlara bu sirayla bakar.
+//  TIMER2 : zaman tabani; olculen 2 ms periyot kaymasin
+//  TIMER1 : step darbeleri; gecikirse motor sarsilir
+//  RB     : limit switch; hareketi durdurur
+//  RDA    : alma; donanimda 2 baytlik yer var, bir sure bekleyebilir
+//  TBE    : gonderme; beklemesinin tek zarari cevabin biraz gec gitmesi
+#priority TIMER2, TIMER1, RB, RDA, TBE
 
 // fast_io: output_x() her cagrida TRIS yazmasin. Pin yonleri io_init()'te
 // bir kez, asagidaki TRIS_x_INIT degerleriyle kurulur. Boylece ISR icindeki
@@ -118,6 +122,8 @@
 #bit  RCSTA_FERR  = REG_RCSTA.2    // 1 = cerceve hatasi (stop biti yok)
 #bit  RCSTA_OERR  = REG_RCSTA.1    // 1 = tasma, alici durdu
 #byte REG_TXREG   = 0x19           // gonderilecek bayt buraya yazilir
+// Step darbesi (lift.c Timer1 kesmesi): tek komutla BSF/BCF
+#bit  STEP_BIT    = REG_PORTD.4    // PIN_STEP
 #byte REG_RCREG   = 0x1A           // alinan bayt buradan okunur
 
 // ---------------------------------------------------------------------
@@ -158,5 +164,46 @@
 #define DRIVE_PAUSE_10MS    5   // yon degisiminde 5 x 10 ms = 50 ms bekle
 #define DRIVE_RAMP_STEP     40  // her 10 ms'de en fazla +40 doluluk:
                                 // 0 -> 1000 yaklasik 250 ms'de
+
+// ---------------------------------------------------------------------
+// Asansor (lift.c). Mekanik: T8 vidali mil 8 mm/tur, NEMA 17 200 adim/tur,
+// yarim adim -> 400 adim/tur -> 400 / 8 = 50 adim/mm.
+// Hizlar adim/s cinsinden: mm/s x 50.
+// ---------------------------------------------------------------------
+#define LIFT_STEPS_PER_MM     50
+#define LIFT_MAX_MM           150
+#define LIFT_MAX_STEPS        7500  // 150 mm: hicbir komut bunu gecemez
+#define LIFT_SEARCH_STEPS     9000  // homing hizli inis: 7500 + %20, yoksa E02
+#define LIFT_SLOW_SEARCH_STEPS 500  // yavas yaklasma en fazla 10 mm, yoksa E02
+#define LIFT_BACKOFF_STEPS    100   // limit bulununca 2 mm yukari
+#define LIFT_RAISE_STEPS      250   // basta limit basiliysa once 5 mm yukari
+#define LIFT_E01_MIN_STEPS    250   // 5 mm ustunde limit HIGH -> E01
+
+#define LIFT_V_NORMAL         750   // 15 mm/s (G ve raf hareketi)
+#define LIFT_V_JOG            250   //  5 mm/s (LU/LD)
+#define LIFT_V_HOME_FAST      400   //  8 mm/s
+#define LIFT_V_HOME_SLOW      100   //  2 mm/s
+#define LIFT_V_MIN            100   // rampanin taban hizi: buradan kalkar,
+                                    // buraya inince durur (step motor bu
+                                    // hizda rampasiz kalkabilir)
+#define LIFT_ACCEL            2000  // adim/s^2 = 40 mm/s^2
+#define LIFT_ACCEL_10MS       20    // her 10 ms'de hiz degisimi: 2000 x 0.01
+
+#define LIFT_JOG_DEADMAN_10MS 50    // 500 ms LU/LD gelmezse yavaslayip dur
+#define LIFT_RELEASE_WAIT_10MS 500  // yukari cikinca limitin birakilmasini
+                                    // 5 s bekle, birakilmazsa E01. (Gercek
+                                    // devrede aninda birakilir; Proteus'ta
+                                    // switch'i elle kapatmak icin zaman.)
+
+// Timer1 saati: 20 MHz / 4 / 8 (on bolucu) = 625 kHz -> 1.6 us/sayim.
+// Periyot (sayim) = 625000 / hiz. 16 bit sayacla en yavas ~9.5 adim/s,
+// 750 adim/s'de 833 sayim (%0.1 cozunurluk). On bolucu 1 olsaydi en yavas
+// hiz 76 adim/s olurdu ve 2 mm/s (100 adim/s) sinira cok yakin kalirdi.
+#define T1_TICKS_PER_S        625000
+
+// Ariza kodlari (M5'te tam liste, gunluk ve LED desenleri)
+#define FAULT_NONE            0
+#define FAULT_E01             1     // limit switch kopuk / tutarsiz
+#define FAULT_E02             2     // homing zaman asimi
 
 #endif

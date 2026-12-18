@@ -133,21 +133,34 @@ void comm_reply(int8 code)
 // Komutlar
 // =====================================================================
 
-// "?" : durum satiri. Alanlar M2-M6'da gercek degerlerle dolacak;
-// simdilik bicim sabit (bkz. docs/PROTOCOL.md).
+// "?" : durum satiri  ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
+// Durum: homing yapilmadiysa BOOT, homing suruyorsa HOMING, ariza varsa
+// FAULT, aksi halde READY. Hedef raf (M4) ve pil (M5) simdilik 0.
 void cmd_status(void)
 {
-   printf(comm_putc, "ST,READY,0,0,0,E00\r\n");
+   printf(comm_putc, "ST,");
+   if (lift_state == LIFT_FAULT)
+      printf(comm_putc, "FAULT");
+   else if (lift_is_homing())
+      printf(comm_putc, "HOMING");
+   else if (!lift_homed)
+      printf(comm_putc, "BOOT");
+   else
+      printf(comm_putc, "READY");
+   printf(comm_putc, ",%ld,0,0,E%02u\r\n",
+          lift_get_pos() / LIFT_STEPS_PER_MM, lift_fault_code);
 }
 
-// "V<0-100>" : surus hizi %.
-// V'den sonra rakam yoksa bu bir V komutu degildir (ER,1). Rakam varsa
-// ama deger kotuyse (bos, 3 haneden uzun, harf karisik, 100'den buyuk)
-// aralik disidir (ER,2).
-int8 cmd_speed(void)
+// Komut harfinden sonraki sayiyi (line[1..]) okur; V ve G kullanir.
+// Basariliysa ER_NONE doner ve sayi cmd_value'ya yazilir.
+// Harften sonra rakam yoksa bu o komut degildir (ER,1). Rakam varsa ama
+// deger kotuyse (bos, 3 haneden uzun, harf karisik, ustten buyuk) aralik
+// disidir (ER,2).
+int16 cmd_value;
+
+int8 parse_value(int16 max)
 {
-   int16 val;      // 3 haneye kadar (999) tasmadan sigsin diye 16 bit
-   int8  i;
+   int8 i;
 
    if (line_len == 1)
       return ER_RANGE;                       // "V" tek basina: deger yok
@@ -156,17 +169,38 @@ int8 cmd_speed(void)
    if (line_len > 4)
       return ER_RANGE;                       // "V1000" ve uzunu
 
-   val = 0;
+   cmd_value = 0;                            // 16 bit: 999 bile tasmaz
    for (i = 1; i < line_len; i++) {
       if (line[i] < '0' || line[i] > '9')
          return ER_RANGE;                    // "V5X" gibi
-      val = val * 10 + (line[i] - '0');
+      cmd_value = cmd_value * 10 + (line[i] - '0');
    }
-   if (val > 100)
+   if (cmd_value > max)
       return ER_RANGE;
-
-   g_drive_speed = (int8)val;
    return ER_NONE;
+}
+
+// "V<0-100>" : surus hizi %.
+int8 cmd_speed(void)
+{
+   int8 r;
+
+   r = parse_value(100);
+   if (r != ER_NONE)
+      return r;
+   g_drive_speed = (int8)cmd_value;
+   return ER_NONE;
+}
+
+// "G<0-150>" : catali verilen mm yukseklige gotur.
+int8 cmd_goto(void)
+{
+   int8 r;
+
+   r = parse_value(LIFT_MAX_MM);
+   if (r != ER_NONE)
+      return r;
+   return lift_cmd_goto(cmd_value);
 }
 
 // "R1-R3" (rafa git) ve "S1-S3" (rafa kaydet): numara kontrolu.
@@ -196,6 +230,25 @@ int8 cmd_drive(void)
    return ER_UNKNOWN;
 }
 
+// "LU" "LD" : asansor jog (tekrarlanir), "LX" : asansoru durdur
+// "LOG" "LOGC" : ariza gunlugu (M5)
+int8 cmd_lift(void)
+{
+   if (line_len == 2) {
+      switch (line[1]) {
+         case 'U': return lift_cmd_jog(1);
+         case 'D': return lift_cmd_jog(0);
+         case 'X': return lift_cmd_stop();
+      }
+      return ER_UNKNOWN;
+   }
+   if (line_len >= 3 && line_len <= 4 &&
+       line[1] == 'O' && line[2] == 'G' &&
+       (line_len == 3 || line[3] == 'C'))
+      return ER_DENIED;
+   return ER_UNKNOWN;
+}
+
 // Toplanan satiri yorumlar ve cevabi doner. Once ilk harfe, sonra
 // uzunluga ve geri kalan harflere bakilir (iki seviyeli secim).
 // Henuz yazilmamis islevler ER_DENIED ("su an izin yok") doner.
@@ -210,6 +263,9 @@ int8 comm_execute(void)
       case 'V':
          return cmd_speed();
 
+      case 'G':                              // asansor: mm yukseklige git
+         return cmd_goto();
+
       case 'R':
       case 'S':
          return cmd_rack();
@@ -217,17 +273,13 @@ int8 comm_execute(void)
       case 'D':                              // surus (drive.c)
          return cmd_drive();
 
-      case 'L':                              // LU LD LX (M3), LOG LOGC (M5)
-         if (line_len == 2 &&
-             (line[1] == 'U' || line[1] == 'D' || line[1] == 'X'))
-            return ER_DENIED;
-         if (line_len >= 3 && line_len <= 4 &&
-             line[1] == 'O' && line[2] == 'G' &&
-             (line_len == 3 || line[3] == 'C'))
-            return ER_DENIED;
-         return ER_UNKNOWN;
+      case 'L':                              // asansor jog/dur, gunluk
+         return cmd_lift();
 
-      case 'H':                              // homing (M3)
+      case 'H':                              // homing (lift.c)
+         if (line_len != 1) return ER_UNKNOWN;
+         return lift_cmd_home();
+
       case 'X':                              // acil durdurma (M5)
       case 'C':                              // ariza temizle (M5)
          if (line_len != 1) return ER_UNKNOWN;

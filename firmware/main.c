@@ -6,12 +6,14 @@
 //           LED gorevi, USART'tan acilis satiri.
 // Asama M1: RDA/TBE kesmeleri, halka tamponlar, komut ayristirici.
 // Asama M2: surus motorlari, PWM hiz, yumusak kalkis, deadman.
+// Asama M3: asansor: Timer1 step, rampa, jog, homing, G komutu.
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
 #include "power.c"
 #include "ui.c"
 #include "drive.c"     // comm.c'den once: komutlar drive_* cagirir
+#include "lift.c"      // comm.c'den once: komutlar lift_* cagirir
 #include "comm.c"
 
 int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
@@ -59,12 +61,13 @@ void main(void)
    ui_init();
    timebase_init();
    drive_init();                 // PWM Timer2'ye bagli: timebase'den sonra
+   lift_init();
 
    // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
    //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
    //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
    //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M2,RST=");
+   printf("BOOT,FW=M3,RST=");
    power_print_reset_cause(g_reset_cause);
    printf("\r\n");
 
@@ -92,6 +95,7 @@ void main(void)
       comm_task();               // her turda: komutlara hizli cevap
       if (tb_take_10ms()) {
          drive_task_10ms();      // deadman, yon degisimi, rampa
+         lift_task_10ms();       // homing/jog durum makinesi, step rampasi
          ui_task_10ms();
       }
       restart_wdt();

@@ -2,7 +2,7 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M2 (2026-12-18). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M3 (2026-12-18). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
 
 ## Bağlantı
 
@@ -38,13 +38,14 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 
 | Komut | Anlamı | Cevap | Durum |
 |---|---|---|---|
-| `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M1 ✔ (alanlar sabit) |
+| `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M3 ✔ (durum, konum, arıza gerçek) |
 | `V<0-100>` | Sürüş hızı % (ileri/geri doluluk = V × 10, yerinde dönüş = V × 7) | `OK` / `ER,2` | M2 ✔ (RAM'de; EEPROM M4) |
 | `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` | M2 ✔ |
 | `DS` | Sürüşü hemen durdur | `OK` | M2 ✔ |
-| `LU` `LD` | Asansör jog yukarı / aşağı (tekrarlanır) | `OK` | M3 (şimdilik `ER,4`) |
-| `LX` | Asansörü durdur | `OK` | M3 (şimdilik `ER,4`) |
-| `H` | Homing | `OK` | M3 (şimdilik `ER,4`) |
+| `LU` `LD` | Asansör jog yukarı / aşağı, 5 mm/s (tekrarlanır) | `OK` / `ER,4` / `ER,5` | M3 ✔ |
+| `LX` | Asansörü yavaşlayarak durdur; homing sürüyorsa iptal | `OK` | M3 ✔ |
+| `H` | Homing (her durumdan; arızadan çıkış yolu) | `OK` | M3 ✔ |
+| `G<0-150>` | Çatalı verilen mm yüksekliğe götür, 15 mm/s | `OK` / `ER,2` / `ER,4` / `ER,5` | M3 ✔ |
 | `R1` `R2` `R3` | Kayıtlı rafa git | `OK` | M4 (şimdilik `ER,4`) |
 | `S1` `S2` `S3` | Şu anki yüksekliği rafa kaydet | `OK` | M4 (şimdilik `ER,4`) |
 | `FR` | Fabrika ayarı (demo) | `OK` | M4 (şimdilik `ER,4`) |
@@ -59,6 +60,7 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
   - Geçerli: `V50`, `V0`, `V100`, `V05`, `V007` → `OK`
   - `V` (değer yok), `V101`, `V1000`, `V0007` (4 rakam), `V5X` → `ER,2`
   - `VX` (V'den sonra rakam yok) → `ER,1`
+- `G`: `V` ile aynı kurallar, değer 0-150 (mm). `G151` → `ER,2`, `GX` → `ER,1`.
 - `R` / `S`: tek rakam.
   - `R1`-`R3`, `S1`-`S3` geçerli
   - `R0`, `R4`, `S9` → `ER,2`
@@ -72,21 +74,40 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 - **Yön değişimi:** Hareket halindeyken başka bir yön (ya da dur) gelirse motorlar önce 50 ms serbest bırakılır, sonra yeni yöne sıfırdan kalkılır.
 - **Durma:** Motorlar serbest bırakılır (PWM 0, IN1-IN4 LOW); fren yapılmaz.
 
+## Asansör davranışı
+
+- **Homing şart:** Açılışta konum bilinmez. `H` gelmeden `LU`, `LD` ve `G` `ER,4` döner (M6'da açılışta otomatik homing gelecek).
+- **Homing adımları:**
+  1. Limit zaten basılıysa önce 5 mm yukarı çıkılır ve limitin bırakılması beklenir.
+  2. 8 mm/s ile aşağı inilir. Limit basılınca (RB değişim kesmesi) hareket kesilir.
+  3. 2 mm yukarı çıkılır ve limitin bırakılması beklenir.
+  4. 2 mm/s ile tekrar inilir. Limit basılınca konum = 0, durum `READY`.
+- **Homing arızaları:**
+  - Hızlı inişte 180 mm (150 mm + %20) içinde ya da yavaş inişte 10 mm içinde limit gelmezse `E02`.
+  - Yukarı çıkıldıktan sonra limit 5 s içinde bırakılmazsa (kablo kopuk) `E01`.
+- **Hızlar:** `G` 15 mm/s, jog 5 mm/s. Hızlanma ve yavaşlama 40 mm/s² rampa ile.
+- **Yazılım sınırı:** 0-150 mm. `G151` `ER,2`; jog 0'ın altına ve 150 mm'nin üstüne çıkmaz.
+- **Jog:** `LU`/`LD` 150 ms'de bir tekrarlanır. 500 ms gelmezse çatal yavaşlayarak durur. Ters yön gelirse önce durur, sonra döner.
+- **Hareket izinleri:** `G` yalnız çatal dururken kabul edilir. Jog ya da `G` hareketi sürerken gelen `G`, `G` hareketi sürerken gelen jog `ER,4` döner. `LX` her zaman `OK`.
+- **Hareket sırasında limit:** Çatal 5 mm'nin üstündeyken limit basılı görünürse (kablo kopuk ya da kayma) hareket kesilir, `E01`. 5 mm'nin altında ise yalnız durulur.
+- **Dururken limit:** Çatal 5 mm'nin üstünde dururken limit 20 ms boyunca basılı görünürse `E01`.
+- **Arızada:** Hareket hemen durur, step sürücü açık kalır (çatal kendi ağırlığıyla kaymasın). Konum geçersiz sayılır; `LU`/`LD`/`G` `ER,5` döner. Çıkış yolu yeni bir `H` komutudur (M5'te `C` de eklenecek).
+
 ## Durum satırı
 
 ```
 ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 ```
 
-| Alan | Açıklama | M1'deki değer |
+| Alan | Açıklama | M3'teki değer |
 |---|---|---|
-| `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` | `READY` (sabit; durum makinesi M6) |
-| `poz_mm` | Çatal yüksekliği, mm | `0` (M3) |
+| `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` | `BOOT` (homing yapılmadı), `HOMING`, `READY`, `FAULT` (tam durum makinesi M6) |
+| `poz_mm` | Çatal yüksekliği, mm (adım / 50, kesirli kısım atılır) | Gerçek değer; homing sırasında geçici olarak eksi olabilir |
 | `hedef_raf` | Son hedef raf, 0 = home | `0` (M4) |
 | `vbat_mV` | Pil gerilimi, mV | `0` (M5) |
-| `ariza` | Aktif arıza kodu, `E00` = arıza yok | `E00` (M5) |
+| `ariza` | Aktif arıza kodu, `E00` = arıza yok | `E01`, `E02` asansörden (tam liste M5) |
 
-M1 örneği: `ST,READY,0,0,0,E00`
+M3 örnekleri: `ST,BOOT,0,0,0,E00` (açılış), `ST,READY,10,0,0,E00` (G10 sonrası), `ST,FAULT,0,0,0,E02`
 
 ## Açılış satırı
 
