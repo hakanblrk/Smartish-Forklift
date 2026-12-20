@@ -2,7 +2,7 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M5 (2026-12-20). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M6 (2026-12-20). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
 
 ## Bağlantı
 
@@ -134,9 +134,9 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 ```
 
-| Alan | Açıklama | M5'teki değer |
+| Alan | Açıklama | Değer |
 |---|---|---|
-| `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` `ESTOP` | `ESTOP` (X), `FAULT` (E01, E02, E05), `HOMING`, `BOOT` (homing yapılmadı), `READY`. Uyarılar (E03, E04) durumu değiştirmez. (Tam durum makinesi M6) |
+| `durum` | Kullanıcının göreceği durum | `ESTOP` (X), `FAULT` (E01, E02, E05), `HOMING`, `BOOT` (homing yapılmadı), `READY`. Uyarılar (E03, E04) durumu değiştirmez. Sistem durum makinesinin `POST`, `RESUME` ve `SLEEP` durumları tek tur ya da uykuda olduğu için `?` ile görülmez; bunlar kendi satırlarıyla bildirilir (aşağıda). |
 | `poz_mm` | Çatal yüksekliği, mm (adım / 50, kesirli kısım atılır) | Gerçek değer; homing sırasında geçici olarak eksi olabilir |
 | `hedef_raf` | Son hedef raf, 0 = home | Gerçek değer (EEPROM) |
 | `vbat_mV` | Pil gerilimi, mV (8 ölçümün ortalaması) | Gerçek değer; açılışta ilk 0.9 s `0` |
@@ -144,22 +144,48 @@ ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 
 Örnekler: `ST,BOOT,0,2,7400,E00` (açılış, son hedef raf 2), `ST,READY,10,0,7400,E00` (G10 sonrası), `ST,FAULT,0,0,7400,E02`, `ST,ESTOP,30,1,7400,E00`
 
-## Açılış satırı
+## Açılış satırları ve enerji dönüşü
 
-Her açılışta bir kez gönderilir:
+Her açılışta önce `BOOT`, yaklaşık 0.8 s sonra (ilk 8 pil ölçümü dolunca) `POST` satırı gelir:
 
 ```
-BOOT,FW=<aşama>,RST=<neden>,STA=<hex>,PCON=<hex>,EE=<OK|NEW>,N=<açılış>
+BOOT,FW=<aşama>,RST=<neden>,STA=<hex>,PCON=<hex>,N=<açılış>
+POST,EE=<OK|NEW>,VB=<mV>,LIM=<0|1>,<OK|ER>
 ```
 
 - `RST`: `POR` güç açılışı, `BOR` brown-out, `WDT` watchdog, `MCLR` reset butonu, `MCLRS` uykudayken reset butonu.
 - `STA`, `PCON`: reset nedeninin ham bitleri (teşhis için). `STA` = STATUS & 0x18 (TO, PD), `PCON` = PCON & 0x03 (POR, BOR).
-- `EE`: `OK` = ayarlar EEPROM'dan okundu; `NEW` = imza, sürüm ya da checksum geçersizdi, fabrika ayarı yüklendi (günlüğe E08).
 - `N`: açılış sayacı (EEPROM'da, her açılışta 1 artar).
+- `EE`: `OK` = ayarlar EEPROM'dan okundu; `NEW` = imza, sürüm ya da checksum geçersizdi, fabrika ayarı yüklendi (günlüğe E08).
+- `VB`: pil gerilimi, mV. `LIM`: limit switch (1 = basılı ya da kablo kopuk; ayrımı homing yapar).
+- Son alan `OK`: test geçti, otomatik homing başlar. `ER`: hareketi durduran bir durum var (pil kritik / ölçüm kablosu kopuk → E05). Otomatik hareket yapılmaz; sorun giderilince `C`, sonra `H`.
+- LCD projeden çıkarıldı (bellek), bu yüzden POST satırında LCD alanı yok. LED'ler açılışta 300 ms birlikte yanar (lamba testi).
 
-Örnek: `BOOT,FW=M4,RST=POR,STA=18,PCON=00,EE=OK,N=7`
+**Enerji dönüşü (C1):** POST geçerse çatal otomatik olarak homing yapar, ardından son kabul edilen raf hedefi 0 değilse o rafa çıkar. Tekerlekler açılışta asla kendiliğinden hareket etmez. Terminalde görülenler:
 
-M6'da bunun yerine/yanına POST raporu gelecek (ör. `POST,EE=OK,LCD=NO,VB=7900`).
+```
+BOOT,FW=M6,RST=POR,STA=18,PCON=00,N=14
+POST,EE=OK,VB=7900,LIM=0,OK
+AUTO,H
+OK
+AUTO,R2          (homing bitince; son hedef 0 ise bu iki satır yok)
+OK
+```
+
+`AUTO,...` satırlarının ardından, o komut elle verilmiş gibi cevabı (`OK` / `ER,n`) gelir. Otomatik homing sırasında `X` ya da `LX` homing'i iptal eder; o zaman rafa dönüş de yapılmaz.
+
+## Sleep (C5)
+
+- **Uykuya girme:** 30 s boyunca hiç bayt ya da buton gelmezse **ve** çatal homing yapılmış, duruyor ve 0 mm'de ise, sürüş duruyorsa, hiç arıza/uyarı/acil durdurma yoksa, `LOG` dökümü ve EEPROM yazımı bitmişse. Çatal yukarıdayken asla uyunmaz (step sürücü kapanınca çatal kayar).
+- Uyumadan önce `SLEEP` satırı gönderilir, 100 ms sonra: sürüş durur (PWM 0), step sürücü kapanır (EN=HIGH), LED'ler ve buzzer söner.
+- **Uykudayken Bluetooth komutları kaybolur** (16F877A'da USART uykuda çalışmaz). Watchdog yaklaşık 2.3 s'de bir işlemciyi uyandırır; RB0 butonuna basılmamışsa tekrar uyunur.
+- **Uyanma:** yalnız RB0 butonu. Uyanış kısa bir açılış gibi işler:
+  1. `WAKE` gönderilir.
+  2. Pil ortalaması sıfırlanır ve 8 yeni ölçüm beklenir (~0.8 s). Uykuda ADC çalışmadığı için eski ortalama uyku öncesini gösterir; pil bu arada bitmiş olabilir.
+  3. `POST,...` satırı tekrar gönderilir.
+  4. POST geçerse sürücü açılır ve homing yapılır (`AUTO,H`, `OK`). Sürücü kapalıyken motor kaymış olabilir, homing konumu yeniden doğrular. Pil kritikse `POST,...,ER` gelir ve hareket olmaz.
+  5. Uyanışta rafa dönülmez; çatal zaten home'daydı.
+- Proteus notu: Proteus'un USART modeli uykuda da bayt alabiliyor ve bunlar uyanınca işleniyor. Gerçek 16F877A'da uykuda gelen baytlar kaybolur.
 
 ## Akış kontrolü ve sınırlar
 

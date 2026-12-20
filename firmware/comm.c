@@ -41,6 +41,8 @@ volatile int8 tx_tail = 0;
 char  line[LINE_MAX + 1];        // +1: sona konan 0 (dizgi sonu) icin
 int8  line_len = 0;
 int1  line_too_long = FALSE;     // satir 16'yi astiysa sonuna kadar yut
+int8  g_comm_activity = 0;       // 1 = bayt ya da buton geldi (Sleep
+                                 // sayacini system.c sifirlar ve temizler)
 
 // =====================================================================
 // Kesmeler
@@ -401,6 +403,9 @@ void comm_task(void)
    int8 c;
    int8 result;
 
+   if (EECON1_WR)
+      return;                    // EEPROM yaziliyor: printf bozulur (config.h)
+
    if (dump_left > 0) {
       comm_dump_step();          // LOG dokumu bitene kadar satir islenmez
       return;
@@ -409,6 +414,7 @@ void comm_task(void)
    while (rx_tail != rx_head && comm_tx_free() >= TX_RESERVE) {
       c = rx_buf[rx_tail];
       rx_tail = (rx_tail + 1) & (RX_BUF_SIZE - 1);
+      g_comm_activity = 1;               // kullanici var: uyuma
 
       // Satir sonu: hem '\n' hem '\r' kabul edilir. Telefon "\r\n"
       // gonderirse '\r' satiri bitirir, ardindan gelen '\n' bos satir
@@ -447,6 +453,7 @@ void comm_task(void)
 // (olmamali: butona saniyede birkac kez basilabilir).
 void comm_button(int8 event)
 {
+   g_comm_activity = 1;
    if (comm_tx_free() < TX_RESERVE)
       return;
    if (event == 1) {

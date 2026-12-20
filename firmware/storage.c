@@ -332,13 +332,8 @@ void storage_init(void)
    ee_changed();
 }
 
-// Acilis satirinin EEPROM kismi: ",EE=OK,N=12" ya da ",EE=NEW,N=1".
-// printf bloklar; yalniz kurulumda cagrilir.
-void storage_print_boot(void)
+// Acilis sayaci (BOOT satiri icin). storage_init bu acilisi saymistir.
+int16 storage_get_boots(void)
 {
-   if (g_ee_factory)
-      printf(",EE=NEW");
-   else
-      printf(",EE=OK");
-   printf(",N=%lu", ee_get16(EE_ADDR_BOOTS));
+   return ee_get16(EE_ADDR_BOOTS);
 }

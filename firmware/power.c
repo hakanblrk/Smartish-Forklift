@@ -1,6 +1,6 @@
 // =====================================================================
 // power.c : Reset nedeni tespiti ve pil olcumu
-//           (Sleep M6'da bu dosyaya eklenecek)
+//           (Sleep motorlari da kapattigi icin system.c'dedir)
 // =====================================================================
 
 // Reset nedenini STATUS ve PCON bitlerinden okur. main()'in ILK satirinda
@@ -18,11 +18,12 @@
 //   TO=0                 -> watchdog reseti
 //   TO=1, PD=0           -> uykudayken reset butonu
 //   hepsi 1              -> calisirken reset butonu
-// Teshis icin ham degerler: acilis satirinda yazdirilir (M0 teshisi).
+// Teshis icin ham degerler: BOOT satirinda yazdirilir (system.c).
 // Yalniz ilgili bitler tutulur: STATUS & 0x18 -> TO(0x10), PD(0x08);
 // PCON & 0x03 -> POR(0x02), BOR(0x01). Bit 1 ise "olmadi", 0 ise "oldu".
 int8 g_rst_status_raw;
 int8 g_rst_pcon_raw;
+int8 g_reset_cause;              // acilista bir kez yazilir, sonra yalniz okunur
 
 int8 power_read_reset_cause(void)
 {
@@ -49,22 +50,6 @@ int8 power_read_reset_cause(void)
    return cause;
 }
 
-// Reset nedenini seri porta kisa metin olarak yazar. Yalniz acilista
-// cagrilir (printf bloklar; ana dongude kullanilmaz).
-void power_print_reset_cause(int8 cause)
-{
-   switch (cause) {
-      case RST_POR:        printf("POR");   break;
-      case RST_BOR:        printf("BOR");   break;
-      case RST_WDT:        printf("WDT");   break;
-      case RST_MCLR:       printf("MCLR");  break;
-      case RST_MCLR_SLEEP: printf("MCLRS"); break;
-      default:             printf("?");     break;
-   }
-   // Ham bitler: ornek ",STA=18,PCON=00" -> TO=1, PD=1, POR=0 (guc acilisi)
-   printf(",STA=%02X,PCON=%02X", g_rst_status_raw, g_rst_pcon_raw);
-}
-
 // =====================================================================
 // Pil olcumu (RA0/AN0)
 //
@@ -84,8 +69,10 @@ int8  vbat_started = 0;          // 1 = bir donusum baslatildi
 int16 g_vbat_mv = 0;             // ortalama pil gerilimi, mV
 int8  g_vbat_ready = 0;          // 1 = 8 olcum doldu, g_vbat_mv gecerli
 
-// ADC'yi acar. Saat Fosc/32: 20 MHz'de 1.6 us/bit (datasheet en az 1.6 us).
-void power_init(void)
+// Ortalamayi bastan baslatir: g_vbat_ready 0 olur, 8 yeni olcum (800 ms)
+// beklenir. Acilista ve uykudan uyaninca cagrilir: uykuda ADC calismaz,
+// eski ortalama uyku oncesini gosterir (pil bu arada bitmis olabilir).
+void power_restart_avg(void)
 {
    int8 i;
 
@@ -94,6 +81,17 @@ void power_init(void)
    for (i = 0; i < VBAT_SAMPLES; i++)
       vbat_buf[i] = 0;
    vbat_sum = 0;
+   vbat_idx = 0;
+   vbat_count = 0;
+   vbat_started = 0;             // uyku oncesi baslatilan donusum okunmasin
+   g_vbat_ready = 0;
+   g_vbat_mv = 0;                // ? satiri olcum yokken 0 gostersin
+}
+
+// ADC'yi acar. Saat Fosc/32: 20 MHz'de 1.6 us/bit (datasheet en az 1.6 us).
+void power_init(void)
+{
+   power_restart_avg();
    setup_adc(ADC_CLOCK_DIV_32);
    set_adc_channel(0);           // kanal hep AN0; degismedigi icin
                                  // her olcumde bekleme gerekmez

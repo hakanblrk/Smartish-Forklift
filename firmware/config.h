@@ -134,6 +134,13 @@
 #bit  EECON1_WREN  = REG_EECON1.2  // 1 = yazmaya izin
 #bit  EECON1_WR    = REG_EECON1.1  // 1 = yazma suruyor (donanim sifirlar)
 #byte REG_EECON2  = 0x18D
+// DIKKAT (M6'da bulundu): CCS uzun sabit metinleri ("OK\r\n", "POST,EE="
+// gibi) printf sirasinda PROGRAM FLASH'tan okur ve bunun icin AYNI
+// register'lari kullanir: EEADR, EECON1 (EEPGD=1, RD=1). Veri EEPROM'una
+// yazma surerken (EECON1_WR = 1, ~4 ms) bu okuma yanlis veri getirir
+// (terminalde "$$$$" gorulur) ve EEPGD'yi degistirip yazmayi da bozabilir.
+// Kural: printf yapan her gorev (comm_task, comm_button, system_task)
+// EECON1_WR = 1 iken o turu atlar. LOG dokumu zaten storage_busy() bekler.
 
 // ---------------------------------------------------------------------
 // Sabitler
@@ -141,6 +148,12 @@
 #define TICKS_PER_10MS      10     // 10 x 1 ms = 10 ms gorev dilimi
 #define HEARTBEAT_HALF_10MS 50     // 50 x 10 ms = 500 ms -> yesil LED 1 Hz
 #define LAMP_TEST_MS        300    // acilis LED testi suresi
+
+// Sleep (system.c): 30 s komut yoksa ve catal home'da bos duruyorsa uyu.
+// "SLEEP" satiri gonderilsin diye uyumadan once 100 ms beklenir
+// (7 karakter x ~1 ms).
+#define SLEEP_IDLE_10MS     3000   // 3000 x 10 ms = 30 s
+#define SLEEP_TX_WAIT_10MS  10     // 10 x 10 ms = 100 ms
 
 // Reset nedeni kodlari (power.c doldurur). Ariza kodlariyla eslesmesi:
 // RST_WDT -> E06, RST_BOR -> E07 (gunluge yazma M5/M6'da).

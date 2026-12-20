@@ -555,6 +555,18 @@ void lift_clear_fault(void)
       lift_state = LIFT_IDLE;
 }
 
+// Sleep oncesi (system.c): surucuyu kapat (EN HIGH), akim ve isinma
+// biter. Tork da kalkar; catal home'da (alt dayanakta) oldugu icin
+// dusemez, ama motor bir iki adim kayabilir: konum artik kesin degil,
+// uyaninca homing yapilir.
+void lift_sleep_prepare(void)
+{
+   lift_stop_now();
+   output_high(PIN_STEP_EN);
+   lift_homed = 0;
+   lift_state = LIFT_IDLE;
+}
+
 // =====================================================================
 // Kurulum
 // =====================================================================

@@ -10,6 +10,8 @@
 // Asama M4: EEPROM ayarlari, raf kaydet/git, imza, fabrika ayari.
 // Asama M5: ariza yonetimi ve gunlugu, X/C, LED/buzzer, servis butonu,
 //           pil olcumu.
+// Asama M6: sistem durum makinesi, POST, enerji donusunde homing ve son
+//           rafa donus, Sleep ve RB0 ile uyanis (system.c).
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
@@ -21,8 +23,7 @@
 #include "lift.c"      // fault_*, storage_* kullanir
 #include "ui.c"        // lift durumu ve fault_* ile LED'leri surer
 #include "comm.c"      // komutlar hepsini cagirir
-
-int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
+#include "system.c"    // sistem durum makinesi: komutlari ve gorevleri kullanir
 
 // Tum pinleri ve kullanilmayan cevre birimlerini guvenli baslangic
 // durumuna getirir. Sira onemli: once cikis seviyeleri (latch), sonra
@@ -80,15 +81,7 @@ void main(void)
    if (g_ee_factory)
       fault_raise(FAULT_E08);
 
-   // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
-   //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
-   //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
-   //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M5,RST=");
-   power_print_reset_cause(g_reset_cause);
-   storage_print_boot();
-   printf("\r\n");
-
+   // 3) Acilis lamba testi (POST'un gorsel kismi).
    ui_lamp_test();
 
    // 4) Watchdog'u calisma degerine al: 18 ms x 8 = ~144 ms (nominal).
@@ -101,9 +94,11 @@ void main(void)
    // 5) Haberlesme en son baslatilir, ardindan kesmeler acilir. Kurulum
    //    sirasinda gelen baytlar donanimda (en fazla 2) bekler; fazlasi
    //    OERR'e yol acar, onu da ilk RDA kesmesi temizler (comm.c).
-   //    Bundan sonra seri porta yalniz comm_putc ile yazilir; blok eden
-   //    printf() bir daha kullanilmaz.
+   //    Seri porta yalniz comm_putc (TX tamponu) ile yazilir; bekleyen
+   //    printf() hic kullanilmaz. BOOT satiri tampona yazilir, kesmeler
+   //    acilinca gider.
    comm_init();
+   sys_print_boot();
    enable_interrupts(GLOBAL);
 
    // 6) Ana dongu: hicbir gorev bloklamaz; her biri isi varsa yapar, yoksa
@@ -118,8 +113,9 @@ void main(void)
          drive_task_10ms();      // deadman, yon degisimi, rampa
          lift_task_10ms();       // homing/jog durum makinesi, step rampasi
          ui_task_10ms();
-         if (g_btn_event)
-            comm_button(ui_take_button());
+         if (g_btn_event && !EECON1_WR)   // olay EEPROM yazimi bitince
+            comm_button(ui_take_button()); // islenir (printf, config.h)
+         system_task_10ms();     // POST, otomatik homing/raf, Sleep (en son)
       }
       restart_wdt();
    }

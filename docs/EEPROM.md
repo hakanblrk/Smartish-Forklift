@@ -50,3 +50,9 @@ EEPROM'a yalnız aşağıdaki anlarda ve yalnız değer **değiştiyse** yazıl�
 Ayar bloğunun RAM'de bir kopyası tutulur. Bir ayar değişince kopya ve checksum güncellenir. `storage_task()` ana döngünün her turunda, önceki yazma bitmişse, kopyayla EEPROM'un farklı olduğu ilk baytı yazmaya başlar ve beklemez (bir bayt ~4 ms). Checksum bloğun son baytı olduğu için en son yazılır: yazma yarıda kalırsa açılışta toplam tutmaz ve bozuk değer kullanılmaz.
 
 Ömür: her bayt en az 100.000 yazma. En sık yazılan bayt açılış sayacıdır (her açılışta bir kez).
+
+## Yazma sırasında printf yasağı (M6'da bulundu)
+
+CCS, `printf` içindeki uzun sabit metinleri program flash'ından okur ve bunun için veri EEPROM'unun register'larını (EEADR, EECON1) kullanır. Bir EEPROM baytı yazılırken (`EECON1.WR = 1`, ~4 ms) bu okuma yanlış veri döndürür. Terminalde `$$$$` görünür; EEPGD biti değiştiği için yazma da bozulabilir. Örnek: pil kritikken açılışta E05 günlüğe yazılırken POST satırı bozuk çıktı.
+
+Çözüm: `printf` yapan görevler (`comm_task`, `comm_button`, `system_task_10ms`) `EECON1.WR = 1` iken o turu atlar. Gelen baytlar RX tamponunda bekler (4 ms'de en fazla 4 karakter gelir). `LOG` dökümü zaten `storage_busy()` bekliyordu.
