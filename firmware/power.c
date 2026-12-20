@@ -1,6 +1,6 @@
 // =====================================================================
-// power.c : Reset nedeni tespiti
-//           (pil olcumu M5'te, Sleep M6'da bu dosyaya eklenecek)
+// power.c : Reset nedeni tespiti ve pil olcumu
+//           (Sleep M6'da bu dosyaya eklenecek)
 // =====================================================================
 
 // Reset nedenini STATUS ve PCON bitlerinden okur. main()'in ILK satirinda
@@ -63,4 +63,65 @@ void power_print_reset_cause(int8 cause)
    }
    // Ham bitler: ornek ",STA=18,PCON=00" -> TO=1, PD=1, POR=0 (guc acilisi)
    printf(",STA=%02X,PCON=%02X", g_rst_status_raw, g_rst_pcon_raw);
+}
+
+// =====================================================================
+// Pil olcumu (RA0/AN0)
+//
+// 100 ms'de bir olculur, son 8 olcumun ortalamasi alinir. ADC beklenmez:
+// her turda once ONCEKI turda baslatilan donusumun sonucu okunur, sonra
+// yenisi baslatilir. Donusum ~20 us surer; 100 ms sonra coktan bitmistir.
+// Hesaplar tamsayi (mV): float kullanilmaz.
+//
+// Kopuk kablo / olcum yok: RA0 0 V gorur -> E05 -> hareket durur (C6).
+// =====================================================================
+int16 vbat_buf[VBAT_SAMPLES];    // son 8 ham ADC degeri
+int16 vbat_sum = 0;              // bunlarin toplami (en fazla 8 x 1023)
+int8  vbat_idx = 0;              // siradaki yazilacak yer
+int8  vbat_count = 0;            // toplanan olcum (8'e kadar)
+int8  vbat_div = 0;              // 10 ms -> 100 ms bolucu
+int8  vbat_started = 0;          // 1 = bir donusum baslatildi
+int16 g_vbat_mv = 0;             // ortalama pil gerilimi, mV
+int8  g_vbat_ready = 0;          // 1 = 8 olcum doldu, g_vbat_mv gecerli
+
+// ADC'yi acar. Saat Fosc/32: 20 MHz'de 1.6 us/bit (datasheet en az 1.6 us).
+void power_init(void)
+{
+   int8 i;
+
+   // CCS RAM'i kendiliginden sifirlamaz; toplamdan cikarilacak eski
+   // degerler 0 olmali.
+   for (i = 0; i < VBAT_SAMPLES; i++)
+      vbat_buf[i] = 0;
+   vbat_sum = 0;
+   setup_adc(ADC_CLOCK_DIV_32);
+   set_adc_channel(0);           // kanal hep AN0; degismedigi icin
+                                 // her olcumde bekleme gerekmez
+}
+
+void power_task_10ms(void)
+{
+   int16 x;
+
+   if (++vbat_div < VBAT_PERIOD_10MS)
+      return;
+   vbat_div = 0;
+
+   if (vbat_started) {
+      x = read_adc(ADC_READ_ONLY);           // onceki donusumun sonucu
+      vbat_sum -= vbat_buf[vbat_idx];        // en eski olcum cikar
+      vbat_buf[vbat_idx] = x;
+      vbat_sum += x;                         // yenisi girer
+      vbat_idx = (vbat_idx + 1) & (VBAT_SAMPLES - 1);
+      if (vbat_count < VBAT_SAMPLES)
+         vbat_count++;
+   }
+   read_adc(ADC_START_ONLY);                 // sonraki olcumu baslat
+   vbat_started = 1;
+
+   if (vbat_count >= VBAT_SAMPLES) {
+      // mV = ortalama x 5000 / 1023 x 2 = toplam x 10000 / (8 x 1023)
+      g_vbat_mv = (int16)(((int32)vbat_sum * 10000) / (VBAT_SAMPLES * 1023L));
+      g_vbat_ready = 1;
+   }
 }

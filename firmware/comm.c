@@ -134,12 +134,16 @@ void comm_reply(int8 code)
 // =====================================================================
 
 // "?" : durum satiri  ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
-// Durum: homing yapilmadiysa BOOT, homing suruyorsa HOMING, ariza varsa
-// FAULT, aksi halde READY. Hedef raf EEPROM kopyasindan; pil (M5) simdilik 0.
+// Durum: acil durdurma ESTOP, hareketi durduran ariza (E01, E02, E05)
+// FAULT, homing suruyorsa HOMING, homing yapilmadiysa BOOT, aksi halde
+// READY. Uyarilar (E03, E04) durumu degistirmez, yalniz ariza alaninda
+// gorunur.
 void cmd_status(void)
 {
    printf(comm_putc, "ST,");
-   if (lift_state == LIFT_FAULT)
+   if (flt_estop)
+      printf(comm_putc, "ESTOP");
+   else if (lift_state == LIFT_FAULT || flt_e05)
       printf(comm_putc, "FAULT");
    else if (lift_is_homing())
       printf(comm_putc, "HOMING");
@@ -147,9 +151,9 @@ void cmd_status(void)
       printf(comm_putc, "BOOT");
    else
       printf(comm_putc, "READY");
-   printf(comm_putc, ",%ld,%u,0,E%02u\r\n",
+   printf(comm_putc, ",%ld,%u,%lu,E%02u\r\n",
           lift_get_pos() / LIFT_STEPS_PER_MM, storage_get_last_rack(),
-          lift_fault_code);
+          g_vbat_mv, fault_active());
 }
 
 // Komut harfinden sonraki sayiyi (line[1..]) okur; V ve G kullanir.
@@ -225,20 +229,72 @@ int8 cmd_rack(void)
 // "DS"                : hemen dur
 int8 cmd_drive(void)
 {
+   int8 r;
+
    if (line_len != 2)
       return ER_UNKNOWN;
+   if (line[1] == 'S') {
+      drive_stop();                          // durdurmak her zaman serbest
+      return ER_NONE;
+   }
+   r = fault_motion_check();                 // acil durdurma, pil kritik
+   if (r != ER_NONE)
+      return r;
    switch (line[1]) {
       case 'F': drive_command(DRV_FWD);   return ER_NONE;
       case 'B': drive_command(DRV_BACK);  return ER_NONE;
       case 'L': drive_command(DRV_LEFT);  return ER_NONE;
       case 'R': drive_command(DRV_RIGHT); return ER_NONE;
-      case 'S': drive_stop();             return ER_NONE;
    }
    return ER_UNKNOWN;
 }
 
+// ---------------------------------------------------------------------
+// LOG dokumu. 10 kayit tek seferde TX tamponuna (64 bayt) sigmaz. Bu
+// yuzden dokum de bir durum makinesidir: comm_task her turda, TX'te yer
+// varsa bir kayit yazar. Dokum surerken yeni komut satiri islenmez;
+// cevaplarin sirasi karismasin diye satirlar RX tamponunda bekler.
+// Sira: en yeni kayit once. Satir: LG,<sira>,E<kod>,<acilis>,<saniye>
+// Dokum bitince OK yazilir (bos gunlukte yalniz OK).
+// ---------------------------------------------------------------------
+int8 dump_left = 0;              // bakilacak kayit yeri sayisi (10..0)
+int8 dump_slot = 0;              // en son bakilan kayit yeri
+int8 dump_num = 0;               // yazilan kayit sayisi (sira numarasi)
+
+void comm_dump_start(void)
+{
+   dump_left = LOG_SIZE;
+   dump_slot = storage_log_head();   // siradaki yazma yeri: en yeninin bir sonrasi
+   dump_num = 0;
+}
+
+void comm_dump_step(void)
+{
+   int8 code;
+
+   if (comm_tx_free() < TX_RESERVE || storage_busy())
+      return;                    // yer yok ya da EEPROM yaziliyor: sonra
+   while (dump_left > 0) {
+      dump_left--;
+      if (dump_slot == 0)        // bir geri git (halka): en yeniden eskiye
+         dump_slot = LOG_SIZE;
+      dump_slot--;
+      code = storage_log_read(dump_slot, 0);
+      if (code == 0xFF)
+         continue;               // bos kayit
+      dump_num++;
+      printf(comm_putc, "LG,%u,E%02u,%lu,%lu\r\n", dump_num, code,
+             make16(storage_log_read(dump_slot, 2), storage_log_read(dump_slot, 1)),
+             make16(storage_log_read(dump_slot, 4), storage_log_read(dump_slot, 3)));
+      if (dump_left == 0)
+         comm_reply(ER_NONE);
+      return;                    // bu turda bir kayit
+   }
+   comm_reply(ER_NONE);          // kalan yerler bostu: dokum bitti
+}
+
 // "LU" "LD" : asansor jog (tekrarlanir), "LX" : asansoru durdur
-// "LOG" "LOGC" : ariza gunlugu (M5)
+// "LOG" : ariza gunlugunu dok, "LOGC" : gunlugu sil
 int8 cmd_lift(void)
 {
    if (line_len == 2) {
@@ -249,16 +305,41 @@ int8 cmd_lift(void)
       }
       return ER_UNKNOWN;
    }
-   if (line_len >= 3 && line_len <= 4 &&
-       line[1] == 'O' && line[2] == 'G' &&
-       (line_len == 3 || line[3] == 'C'))
-      return ER_DENIED;
+   if (line_len == 3 && line[1] == 'O' && line[2] == 'G') {
+      comm_dump_start();
+      return ER_SILENT;          // cevabi (kayitlar + OK) dokum yazar
+   }
+   if (line_len == 4 && line[1] == 'O' && line[2] == 'G' && line[3] == 'C') {
+      storage_log_clear();
+      return ER_NONE;
+   }
    return ER_UNKNOWN;
+}
+
+// "X": acil durdurma. Motorlar hemen durur, C gelene kadar hareket yok.
+int8 cmd_estop(void)
+{
+   fault_estop();
+   drive_stop();
+   lift_halt();
+   return ER_NONE;
+}
+
+// "C": arizayi / acil durdurmayi temizle. Asansor arizasindan sonra
+// catal IDLE olur: tekrar H gerekir.
+int8 cmd_clear(void)
+{
+   int8 r;
+
+   r = fault_clear();
+   if (r == ER_NONE)
+      lift_clear_fault();
+   return r;
 }
 
 // Toplanan satiri yorumlar ve cevabi doner. Once ilk harfe, sonra
 // uzunluga ve geri kalan harflere bakilir (iki seviyeli secim).
-// Henuz yazilmamis islevler ER_DENIED ("su an izin yok") doner.
+// Her komut bir cevap kodu doner; comm_task onu OK / ER,n olarak yazar.
 int8 comm_execute(void)
 {
    switch (line[0]) {
@@ -287,10 +368,14 @@ int8 comm_execute(void)
          if (line_len != 1) return ER_UNKNOWN;
          return lift_cmd_home();
 
-      case 'X':                              // acil durdurma (M5)
-      case 'C':                              // ariza temizle (M5)
+      case 'X':                              // acil durdurma
          if (line_len != 1) return ER_UNKNOWN;
-         return ER_DENIED;
+         return cmd_estop();
+
+      case 'C':                              // ariza / acil durdurma temizle
+         if (line_len != 1) return ER_UNKNOWN;
+         return cmd_clear();
+
 
       case 'F':                              // FR: imzayi boz (storage.c)
          if (line_len != 2 || line[1] != 'R') return ER_UNKNOWN;
@@ -316,6 +401,11 @@ void comm_task(void)
    int8 c;
    int8 result;
 
+   if (dump_left > 0) {
+      comm_dump_step();          // LOG dokumu bitene kadar satir islenmez
+      return;
+   }
+
    while (rx_tail != rx_head && comm_tx_free() >= TX_RESERVE) {
       c = rx_buf[rx_tail];
       rx_tail = (rx_tail + 1) & (RX_BUF_SIZE - 1);
@@ -336,6 +426,8 @@ void comm_task(void)
          // bos satir: cevap yok
          line_len = 0;
          line_too_long = FALSE;
+         if (dump_left > 0)
+            return;              // LOG basladi: kalan satirlar beklesin
          continue;
       }
 
@@ -346,6 +438,23 @@ void comm_task(void)
       } else {
          line_too_long = TRUE;               // fazlasi saklanmaz, satir sonu beklenir
       }
+   }
+}
+
+// Servis butonu olayi (main, ui_take_button'dan). Ayni komutlar calisir;
+// ne yapildigi terminalde de gorunsun diye bir satir yazilir:
+// "BTN,C" + cevap ya da "BTN,H" + cevap. TX'te yer yoksa olay atilir
+// (olmamali: butona saniyede birkac kez basilabilir).
+void comm_button(int8 event)
+{
+   if (comm_tx_free() < TX_RESERVE)
+      return;
+   if (event == 1) {
+      printf(comm_putc, "BTN,C\r\n");
+      comm_reply(cmd_clear());
+   } else {
+      printf(comm_putc, "BTN,H\r\n");
+      comm_reply(lift_cmd_home());
    }
 }
 

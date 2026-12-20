@@ -18,7 +18,7 @@ PIC16F877A'nın 256 baytlık veri EEPROM'u. 16 bitlik değerler önce düşük b
 | `0x0A` | 2 | Açılış sayacı | `0` (açılışta 1 olur) |
 | `0x0C` | 1 | Checksum: `0x00`-`0x0B` baytlarının 8 bitlik toplamı | hesaplanır |
 
-## Arıza günlüğü (M5'te yazılacak, yer ayrıldı)
+## Arıza günlüğü
 
 | Adres | Boyut | İçerik |
 |---|---|---|
@@ -27,7 +27,7 @@ PIC16F877A'nın 256 baytlık veri EEPROM'u. 16 bitlik değerler önce düşük b
 
 ## Açılışta doğrulama
 
-İmza `0xA5` değilse, sürüm `1` değilse ya da checksum tutmazsa fabrika ayarları yüklenir, açılış satırında `EE=NEW` görünür (M5'te günlüğe E08). Checksum doğru olsa bile sürüş hızı 100'den büyükse ya da son hedef raf 3'ten büyükse o değer varsayılana döner. 150 mm'den büyük raf kaydı "kaydedilmemiş" sayılır.
+İmza `0xA5` değilse, sürüm `1` değilse ya da checksum tutmazsa fabrika ayarları yüklenir, açılış satırında `EE=NEW` görünür (günlüğe E08). Checksum doğru olsa bile sürüş hızı 100'den büyükse ya da son hedef raf 3'ten büyükse o değer varsayılana döner. 150 mm'den büyük raf kaydı "kaydedilmemiş" sayılır.
 
 ## Yazma olayları (yönerge C3)
 
@@ -42,7 +42,8 @@ EEPROM'a yalnız aşağıdaki anlarda ve yalnız değer **değiştiyse** yazıl�
 | `R<n>` kabul edildiğinde (yeni hedef) | Son hedef raf (1) + checksum |
 | `G<mm>` kabul edildiğinde (son hedef 0 değilse) | Son hedef raf (1) + checksum |
 | `FR` | İmza (1) + checksum |
-| Arıza günlüğe eklendiğinde (M5) | Kayıt (5) + sıra (1) |
+| Arıza günlüğe eklendiğinde | Kayıt (5) + sıra (1) |
+| `LOGC` | 10 kaydın kod baytı (`0xFF`) + sıra |
 
 ## Yazma yöntemi
 

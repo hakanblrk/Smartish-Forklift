@@ -75,7 +75,7 @@ void drive_apply(int8 state)
    drv_state = state;
 }
 
-// Hemen durdurur (DS komutu; M5'te acil durdurma ve arizalar da kullanacak).
+// Hemen durdurur (DS ve X komutlari).
 // Bekleme suresi kurulur ki hemen ardindan gelen hareket komutu motoru
 // ters yone ani sekilde cevirmesin.
 void drive_stop(void)
@@ -113,13 +113,21 @@ void drive_task_10ms(void)
 {
    int16 target;
 
+   // 0) Acil durdurma ya da pil kritik: hareket istegi silinir; asagidaki
+   //    gecis motorlari durdurur. Yeni komutu comm.c zaten reddeder.
+   if (fault_motion_check() != ER_NONE)
+      drv_cmd = DRV_STOP;
+
    // 1) Deadman: hareket istegi varken sure dolarsa istegi durdur.
-   //    (M5'te burada E03 uyarisi da uretilecek.)
+   //    Uygulama buton birakilinca DS gonderir; sure ancak baglanti
+   //    koparsa dolar -> E03 (uyari, gunluge yazilir).
    if (drv_cmd != DRV_STOP) {
-      if (drv_deadman > 0)
+      if (drv_deadman > 0) {
          drv_deadman--;
-      else
+      } else {
          drv_cmd = DRV_STOP;
+         fault_raise(FAULT_E03);
+      }
    }
 
    // 2) Durum gecisi: istenen yon uygulanandan farkliysa.

@@ -8,7 +8,7 @@
 #define CONFIG_H
 
 #include <16F877A.h>
-#device ADC=10            // ADC sonucu 10 bit gelsin (pil olcumu M5'te)
+#device ADC=10            // ADC sonucu 10 bit gelsin (pil olcumu, power.c)
 
 // ---------------------------------------------------------------------
 // Fuse'lar
@@ -210,10 +210,47 @@
 // hiz 76 adim/s olurdu ve 2 mm/s (100 adim/s) sinira cok yakin kalirdi.
 #define T1_TICKS_PER_S        625000
 
-// Ariza kodlari (M5'te tam liste, gunluk ve LED desenleri)
+// ---------------------------------------------------------------------
+// Ariza kodlari (fault.c). Kod numarasi LED'de o kadar yanip sonme olur.
+//  Asansor arizasi (E01, E02) : asansor durur; C, sonra H gerekir
+//  Uyari (E03, E04)           : kosul bitince kendiliginden kalkar
+//  Durdurucu (E05)            : tum hareket durur; pil duzelince C ile kalkar
+//  Acilis olayi (E06-E08)     : yalniz gunluge yazilir, aktif ariza olmaz
+// ---------------------------------------------------------------------
 #define FAULT_NONE            0
 #define FAULT_E01             1     // limit switch kopuk / tutarsiz
 #define FAULT_E02             2     // homing zaman asimi
+#define FAULT_E03             3     // hareket sirasinda deadman doldu (baglanti)
+#define FAULT_E04             4     // pil dusuk (< 6.4 V)
+#define FAULT_E05             5     // pil kritik (< 6.0 V)
+#define FAULT_E06             6     // watchdog ile yeniden baslama
+#define FAULT_E07             7     // brown-out ile yeniden baslama
+#define FAULT_E08             8     // EEPROM gecersiz, fabrika ayari yuklendi
+
+#define E03_SHOW_10MS         300   // E03 uyarisi 3 s gorunur, sonra kalkar
+
+// Pil (power.c). Olcum RA0, 10k/10k bolucu: Vbat = ADC x 5000/1023 x 2.
+// Esiklerde 200 mV histerezis: gerilim esik civarinda dalgalaninca ariza
+// surekli acilip kapanmasin (her acilis gunluge yazilir).
+#define VBAT_E04_MV           6400  // altinda E04 (uyari)
+#define VBAT_E04_CLEAR_MV     6600  // ustune cikinca E04 kalkar
+#define VBAT_E05_MV           6000  // altinda E05 (hareket durur)
+#define VBAT_E05_CLEAR_MV     6200  // C ile E05 ancak bunun ustunde kalkar
+#define VBAT_SAMPLES          8     // hareketli ortalama (2'nin kuvveti)
+#define VBAT_PERIOD_10MS      10    // 100 ms'de bir olcum
+
+// Ariza gunlugu (storage.c): EEPROM'da 10 kayit, halka yapisi.
+#define LOG_SIZE              10
+#define LOG_REC_SIZE          5     // kod, acilis sayaci (2), saniye (2)
+#define LOGQ_SIZE             4     // EEPROM'a yazilmayi bekleyen kayit
+
+// Arayuz (ui.c)
+#define BTN_STABLE_10MS       3     // 3 ayni ornek (20 ms+) -> kararli
+#define BTN_LONG_10MS         300   // 3 s basili tutma -> homing
+#define BLINK_SLOT_10MS       50    // kirmizi LED: her yanip sonme 500 ms
+#define BLINK_ON_10MS         20    //   bunun 200 ms'si yanik
+#define BLINK_PAUSE_10MS      150   //   kod bitince 1.5 s ara
+#define BEEP_10MS             15    // yeni arizada 150 ms bip
 
 // ---------------------------------------------------------------------
 // EEPROM duzeni (storage.c). Ayar blogu 0x00-0x0C; RAM'de kopyasi tutulur.
@@ -227,8 +264,8 @@
 #define EE_ADDR_BOOTS     0x0A  // acilis sayaci (2 bayt)
 #define EE_ADDR_SUM       0x0C  // checksum: 0x00-0x0B baytlarinin toplami
 #define EE_CFG_SIZE       13    // ayar blogunun bayt sayisi (0x00-0x0C)
-#define EE_ADDR_LOG_HEAD  0x10  // ariza gunlugu sirasi (M5)
-#define EE_ADDR_LOG       0x11  // ariza gunlugu: 10 kayit x 5 bayt (M5)
+#define EE_ADDR_LOG_HEAD  0x10  // ariza gunlugu sirasi
+#define EE_ADDR_LOG       0x11  // ariza gunlugu: 10 kayit x 5 bayt
 
 #define EE_SIGNATURE      0xA5  // 1010 0101: bos (0xFF) ve sifir (0x00)
                                 // EEPROM'dan kolayca ayrilir

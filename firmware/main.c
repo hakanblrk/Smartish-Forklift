@@ -8,15 +8,19 @@
 // Asama M2: surus motorlari, PWM hiz, yumusak kalkis, deadman.
 // Asama M3: asansor: Timer1 step, rampa, jog, homing, G komutu.
 // Asama M4: EEPROM ayarlari, raf kaydet/git, imza, fabrika ayari.
+// Asama M5: ariza yonetimi ve gunlugu, X/C, LED/buzzer, servis butonu,
+//           pil olcumu.
 // =====================================================================
 #include "config.h"
 #include "timebase.c"
-#include "power.c"
-#include "ui.c"
-#include "drive.c"     // comm.c'den once: komutlar drive_* cagirir
-#include "storage.c"   // drive.c'den sonra (g_drive_speed), lift.c'den once
-#include "lift.c"      // comm.c'den once: komutlar lift_* cagirir
-#include "comm.c"
+// Sira onemli: bir modul yalniz kendinden ONCE eklenenleri cagirabilir.
+#include "power.c"     // reset nedeni, pil (g_vbat_mv)
+#include "storage.c"   // EEPROM ayarlari ve ariza gunlugu
+#include "fault.c"     // storage (gunluk) ve power (pil) kullanir
+#include "drive.c"     // fault_* kullanir
+#include "lift.c"      // fault_*, storage_* kullanir
+#include "ui.c"        // lift durumu ve fault_* ile LED'leri surer
+#include "comm.c"      // komutlar hepsini cagirir
 
 int8 g_reset_cause;   // acilista bir kez yazilir, sonra yalniz okunur
 
@@ -29,7 +33,7 @@ void io_init(void)
    // sonrasi PORTA/PORTE analogdur; dijital yapilmazsa LED pinleri
    // okunurken 0 gorunur ve oku-degistir-yaz islemleri bozulur.
    setup_adc_ports(AN0);
-   setup_adc(ADC_OFF);              // M5'e kadar olcum yok, ADC kapali
+   setup_adc(ADC_OFF);              // power_init() acar
    setup_comparator(NC_NC_NC_NC);   // karsilastiricilar PORTA'yi kullanmasin
    setup_psp(PSP_DISABLED);         // PORTD siradan G/C olsun
 
@@ -64,13 +68,23 @@ void main(void)
    timebase_init();
    drive_init();                 // PWM Timer2'ye bagli: timebase'den sonra
    lift_init();
-   storage_init();               // ayarlari oku; drive_init'ten sonra (hiz)
+   power_init();                 // ADC: pil olcumu
+   storage_init();               // ayarlari oku
+   g_drive_speed = storage_get_speed();
+
+   // Acilis olaylari gunluge (EEPROM'a ana dongude yazilir).
+   if (g_reset_cause == RST_WDT)
+      fault_raise(FAULT_E06);
+   else if (g_reset_cause == RST_BOR)
+      fault_raise(FAULT_E07);
+   if (g_ee_factory)
+      fault_raise(FAULT_E08);
 
    // 3) Acilis satiri. printf bloklar (9600 bps'de ~1 ms/karakter);
    //    bu yuzden yalniz kurulumda kullanilir. Lamba testinden ONCE
    //    yazilir: kurulum sirasinda bir reset olursa her acilis ayri bir
    //    satir olarak terminalde gorunur.
-   printf("BOOT,FW=M4,RST=");
+   printf("BOOT,FW=M5,RST=");
    power_print_reset_cause(g_reset_cause);
    storage_print_boot();
    printf("\r\n");
@@ -99,9 +113,13 @@ void main(void)
       comm_task();               // her turda: komutlara hizli cevap
       storage_task();            // her turda: varsa bir EEPROM baytini baslat
       if (tb_take_10ms()) {
+         power_task_10ms();      // pil olcumu (100 ms'de bir)
+         fault_task_10ms();      // pil esikleri, E03 suresi, saniye
          drive_task_10ms();      // deadman, yon degisimi, rampa
          lift_task_10ms();       // homing/jog durum makinesi, step rampasi
          ui_task_10ms();
+         if (g_btn_event)
+            comm_button(ui_take_button());
       }
       restart_wdt();
    }

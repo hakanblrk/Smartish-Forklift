@@ -1,5 +1,5 @@
 // =====================================================================
-// storage.c : Kalici ayarlar (veri EEPROM'u)
+// storage.c : Kalici ayarlar ve ariza gunlugu (veri EEPROM'u)
 //
 // Ayar blogu (13 bayt, duzen config.h'ta) RAM'de bir kopya olarak
 // tutulur: ee_cfg[]. Program ayarlari hep bu kopyadan okur ve yazar.
@@ -149,17 +149,13 @@ void storage_factory_request(void)
 // Gorev ve kurulum
 // ---------------------------------------------------------------------
 
-// Her ana dongu turunda cagrilir. Onceki yazma surmuyorsa, kopyayla
-// EEPROM'un farkli oldugu ilk bayti bulur ve onu yazmaya baslar.
-// Ayni olan baytlar yazilmaz (omur korunur). Hic fark kalmayinca biter.
-void storage_task(void)
+// Ayar blogu: kopyayla EEPROM'un farkli oldugu ilk bayti bulur ve onu
+// yazmaya baslar. Ayni olan baytlar yazilmaz (omur korunur). Hic fark
+// kalmayinca biter.
+void storage_cfg_step(void)
 {
    int8 a;
 
-   if (!ee_dirty)
-      return;                    // yazilacak bir sey yok
-   if (EECON1_WR)
-      return;                    // onceki bayt hala yaziliyor: bekleme yok
    while (ee_idx < EE_CFG_SIZE) {
       a = ee_idx;
       ee_idx++;
@@ -171,9 +167,140 @@ void storage_task(void)
    ee_dirty = 0;                 // kopya ile EEPROM ayni
 }
 
+// ---------------------------------------------------------------------
+// Ariza gunlugu (EEPROM 0x10-0x42)
+//
+// 0x10: siradaki yazma yeri (0-9). Her kayit 5 bayt: kod, acilis sayaci
+// (2), acilistan beri saniye (2). 10 kayit dolunca en eskinin ustune
+// yazilir (halka). Bos kaydin kodu 0xFF'tir.
+//
+// Ariza aninda EEPROM'a hemen yazilamaz (bayt basina 4 ms). Kayit once
+// kucuk bir kuyruga (4 kayit) girer; storage_task onu bayt bayt yazar.
+// Kuyruk doluysa yeni kayit atilir: sistem kilitlenmez, yalniz gunluk
+// eksik kalir (ayni anda 4'ten fazla ariza beklenmez).
+// ---------------------------------------------------------------------
+int8  logq_code[LOGQ_SIZE];      // bekleyen kayitlarin kodu
+int16 logq_secs[LOGQ_SIZE];      // ve zamani (acilistan beri saniye)
+int8  logq_head = 0;             // kuyruga yazma yeri
+int8  logq_tail = 0;             // kuyruktan okuma yeri
+int8  logq_n = 0;                // kuyruktaki kayit sayisi
+int8  log_head = 0;              // EEPROM'daki siradaki kayit yeri (0-9)
+int8  log_byte = 0;              // yazilan kaydin siradaki bayti (0-5)
+int8  log_clr = 0;               // >0: LOGC silme isi suruyor (kalan adim)
+
+// Yeni kayit (fault.c cagirir). Bekletmez.
+void storage_log_push(int8 code, int16 secs)
+{
+   if (logq_n >= LOGQ_SIZE)
+      return;                    // kuyruk dolu: kayit atilir
+   logq_code[logq_head] = code;
+   logq_secs[logq_head] = secs;
+   logq_head = (logq_head + 1) & (LOGQ_SIZE - 1);
+   logq_n++;
+}
+
+// LOGC: tum kayitlarin kodunu 0xFF yap, yazma yerini 0'a al.
+// 10 kod bayti + 1 sira bayti = 11 adim. Bekleyen kayitlar da atilir.
+void storage_log_clear(void)
+{
+   logq_n = 0;
+   logq_tail = logq_head;
+   log_byte = 0;
+   log_clr = LOG_SIZE + 1;
+}
+
+// Bir EEPROM adresine yalniz deger farkliysa yazmaya basla.
+void ee_write_if_diff(int8 addr, int8 data)
+{
+   if (read_eeprom(addr) != data)
+      ee_write_start(addr, data);
+}
+
+// Kuyruktaki ilk kaydin bir baytini yazar. Sira: once 5 kayit bayti,
+// en son sira bayti (0x10). Sira bayti yazilmadan enerji kesilirse
+// kayit "yazilmamis" sayilir.
+void storage_log_step(void)
+{
+   int8 addr, data;
+
+   if (log_byte < LOG_REC_SIZE) {
+      addr = EE_ADDR_LOG + log_head * LOG_REC_SIZE + log_byte;
+      switch (log_byte) {
+         case 0:  data = logq_code[logq_tail];             break;
+         case 1:  data = ee_cfg[EE_ADDR_BOOTS];            break;
+         case 2:  data = ee_cfg[EE_ADDR_BOOTS + 1];        break;
+         case 3:  data = make8(logq_secs[logq_tail], 0);   break;
+         default: data = make8(logq_secs[logq_tail], 1);   break;
+      }
+      log_byte++;
+   } else {
+      // Kayit bitti: yazma yerini ilerlet, kuyruktan cikar.
+      log_head++;
+      if (log_head >= LOG_SIZE)
+         log_head = 0;
+      addr = EE_ADDR_LOG_HEAD;
+      data = log_head;
+      log_byte = 0;
+      logq_tail = (logq_tail + 1) & (LOGQ_SIZE - 1);
+      logq_n--;
+   }
+   ee_write_if_diff(addr, data);
+}
+
+// LOGC isinin bir adimi.
+void storage_clear_step(void)
+{
+   log_clr--;
+   if (log_clr > 0) {
+      ee_write_if_diff(EE_ADDR_LOG + log_clr * LOG_REC_SIZE - LOG_REC_SIZE,
+                       0xFF);           // log_clr 10..1 -> kayit 9..0
+   } else {
+      log_head = 0;
+      ee_write_if_diff(EE_ADDR_LOG_HEAD, 0);
+   }
+}
+
+// Her ana dongu turunda cagrilir. Onceki bayt yaziliyorsa hemen doner;
+// degilse en fazla bir bayt yazmaya baslar. Oncelik: ayarlar, gunluk
+// silme, gunluk kaydi.
+void storage_task(void)
+{
+   if (EECON1_WR)
+      return;                    // onceki bayt hala yaziliyor: bekleme yok
+   if (ee_dirty)
+      storage_cfg_step();
+   else if (log_clr > 0)
+      storage_clear_step();
+   else if (logq_n > 0)
+      storage_log_step();
+}
+
+// EEPROM'a yazilacak is var mi? LOG dokumu bitmesini bekler; yazma
+// surerken EEPROM okunmaz.
+int8 storage_busy(void)
+{
+   return EECON1_WR || ee_dirty || log_clr || logq_n;
+}
+
+// LOG dokumu icin: kayit yerinin (0-9) bir bayti.
+int8 storage_log_read(int8 slot, int8 b)
+{
+   return read_eeprom(EE_ADDR_LOG + slot * LOG_REC_SIZE + b);
+}
+
+int8 storage_log_head(void)
+{
+   return log_head;
+}
+
+int8 storage_get_speed(void)
+{
+   return ee_cfg[EE_ADDR_SPEED];
+}
+
 // Acilista bir kez (kesmeler acilmadan once). Ayar blogunu okur,
-// gecersizse fabrika ayarini yukler, acilis sayacini artirir ve surus
-// hizini calisan degiskene verir.
+// gecersizse fabrika ayarini yukler, acilis sayacini artirir. Surus hizini
+// main calisan degiskene verir (storage_get_speed).
 void storage_init(void)
 {
    int8 i;
@@ -185,13 +312,17 @@ void storage_init(void)
        ee_cfg[EE_ADDR_VER] != EE_VERSION ||
        ee_cfg[EE_ADDR_SUM] != ee_checksum()) {
       ee_load_defaults();
-      g_ee_factory = 1;          // M5'te gunluge E08 olarak yazilacak
+      g_ee_factory = 1;          // main gunluge E08 olarak yazar
    }
+
+   // Gunlukte siradaki yazma yeri. Bos EEPROM'da 0xFF: 0'dan basla.
+   log_head = read_eeprom(EE_ADDR_LOG_HEAD);
+   if (log_head >= LOG_SIZE)
+      log_head = 0;
 
    // Checksum dogru olsa da deger mantiksizsa kullanma (C6).
    if (ee_cfg[EE_ADDR_SPEED] > 100)
       storage_set_speed(DRIVE_SPEED_DEFAULT);
-   g_drive_speed = ee_cfg[EE_ADDR_SPEED];
    if (ee_cfg[EE_ADDR_LAST] > RACK_COUNT)
       storage_set_last_rack(0);
    // Raf yukseklikleri burada denetlenmez: R komutu 150 mm'den buyuk

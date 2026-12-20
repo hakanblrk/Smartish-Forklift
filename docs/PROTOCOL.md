@@ -2,7 +2,7 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M4 (2026-12-19). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M5 (2026-12-20). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
 
 ## Bağlantı
 
@@ -38,21 +38,21 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 
 | Komut | Anlamı | Cevap | Durum |
 |---|---|---|---|
-| `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M3 ✔ (durum, konum, arıza gerçek) |
+| `?` | Durum sorgusu | `ST,...` satırı (aşağıda) | M5 ✔ (tüm alanlar gerçek) |
 | `V<0-100>` | Sürüş hızı % (ileri/geri doluluk = V × 10, yerinde dönüş = V × 7) | `OK` / `ER,2` | M4 ✔ (EEPROM'a kaydedilir) |
-| `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` | M2 ✔ |
+| `DF` `DB` `DL` `DR` | İleri / geri / yerinde sola / sağa (150 ms'de bir tekrarlanır) | `OK` / `ER,4` (X) / `ER,5` (E05) | M2 ✔ |
 | `DS` | Sürüşü hemen durdur | `OK` | M2 ✔ |
 | `LU` `LD` | Asansör jog yukarı / aşağı, 5 mm/s (tekrarlanır) | `OK` / `ER,4` / `ER,5` | M3 ✔ |
 | `LX` | Asansörü yavaşlayarak durdur; homing sürüyorsa iptal | `OK` | M3 ✔ |
-| `H` | Homing (her durumdan; arızadan çıkış yolu) | `OK` | M3 ✔ |
+| `H` | Homing. Asansör arızasından (E01/E02) sonra önce `C` gerekir | `OK` / `ER,4` / `ER,5` | M5 ✔ |
 | `G<0-150>` | Çatalı verilen mm yüksekliğe götür, 15 mm/s | `OK` / `ER,2` / `ER,4` / `ER,5` | M3 ✔ |
 | `R1` `R2` `R3` | Kayıtlı rafa git, 15 mm/s | `OK` / `ER,4` / `ER,5` | M4 ✔ |
 | `S1` `S2` `S3` | Çatalın şu anki yüksekliğini rafa kaydet (EEPROM) | `OK` / `ER,4` / `ER,5` | M4 ✔ |
 | `FR` | Fabrika ayarı (demo): imzayı bozar, **bir sonraki açılışta** fabrika ayarı yüklenir | `OK` | M4 ✔ |
-| `X` | Acil durdurma, `C` gelene kadar kilit | `OK` | M5 (şimdilik `ER,4`) |
-| `C` | Arızayı / acil durdurmayı temizle | `OK` | M5 (şimdilik `ER,4`) |
-| `LOG` | Arıza günlüğünü dök | kayıt satırları | M5 (şimdilik `ER,4`) |
-| `LOGC` | Günlüğü sil | `OK` | M5 (şimdilik `ER,4`) |
+| `X` | Acil durdurma: sürüş ve asansör hemen durur, `C` gelene kadar hareket komutları `ER,4` | `OK` | M5 ✔ |
+| `C` | Arızayı / acil durdurmayı temizle (pil hâlâ kritikse `ER,5`) | `OK` / `ER,5` | M5 ✔ |
+| `LOG` | Arıza günlüğünü dök, en yeni kayıt önce | `LG,...` satırları, sonra `OK` | M5 ✔ |
+| `LOGC` | Günlüğü sil | `OK` | M5 ✔ |
 
 ### Değer kuralları
 
@@ -91,7 +91,7 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 - **Hareket izinleri:** `G` yalnız çatal dururken kabul edilir. Jog ya da `G` hareketi sürerken gelen `G`, `G` hareketi sürerken gelen jog `ER,4` döner. `LX` her zaman `OK`.
 - **Hareket sırasında limit:** Çatal 5 mm'nin üstündeyken limit basılı görünürse (kablo kopuk ya da kayma) hareket kesilir, `E01`. 5 mm'nin altında ise yalnız durulur.
 - **Dururken limit:** Çatal 5 mm'nin üstünde dururken limit 20 ms boyunca basılı görünürse `E01`.
-- **Arızada:** Hareket hemen durur, step sürücü açık kalır (çatal kendi ağırlığıyla kaymasın). Konum geçersiz sayılır; `LU`/`LD`/`G` `ER,5` döner. Çıkış yolu yeni bir `H` komutudur (M5'te `C` de eklenecek).
+- **Asansör arızasında (E01, E02):** Hareket hemen durur, step sürücü açık kalır (çatal kendi ağırlığıyla kaymasın). Konum geçersiz sayılır; `LU`/`LD`/`G`/`R`/`H` `ER,5` döner. Çıkış: önce `C` (ya da servis butonuna kısa basış), sonra `H`.
 
 ## Raf hafızası ve kalıcı ayarlar
 
@@ -102,21 +102,47 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 - **Yazma süresi:** Her bayt ~4 ms; firmware beklemeden, ana döngünün her turunda bir bayt yazar. Komutun `OK` cevabı yazma bitmeden gelir; birkaç bayt 20-50 ms içinde tamamlanır.
 - **`FR`:** Ayarlar hemen değişmez. Reset ya da enerji kesip verme sonrası açılış `EE=NEW` gösterir: raflar silinir, hız %60, son hedef 0. Arıza günlüğü (M5) silinmez.
 
+## Arızalar, günlük ve servis butonu
+
+| Kod | Durum | Tepki | Nasıl kalkar |
+|---|---|---|---|
+| E01 | Limit switch kopuk / tutarsız (5 mm üstünde basılı görünüyor) | Asansör durur, homing iptal | `C`, sonra `H` |
+| E02 | Homing'de limit bulunamadı | Asansör durur | `C`, sonra `H` |
+| E03 | Hareket sırasında 500 ms komut gelmedi (bağlantı koptu) | Sürüş / jog durur | 3 s sonra kendiliğinden |
+| E04 | Pil < 6.4 V | Uyarı, buzzer | Pil > 6.6 V olunca kendiliğinden |
+| E05 | Pil < 6.0 V (ölçüm kablosu kopuksa da 0 V görünür) | Sürüş ve asansör durur, hareket komutları `ER,5` | Pil > 6.2 V iken `C` |
+| E06 | Watchdog ile yeniden başlama | Açılışta günlüğe | — |
+| E07 | Brown-out ile yeniden başlama | Açılışta günlüğe | — |
+| E08 | EEPROM imza/checksum hatası, fabrika ayarı yüklendi | Açılışta günlüğe | — |
+
+- `X` (acil durdurma) bir arıza kodu değildir; durum `ESTOP` olur, `C` ile kalkar.
+- **Günlük:** Her yeni arıza (E01-E08) EEPROM'daki 10 kayıtlık halkaya yazılır; 11. kayıt en eskinin üstüne gelir. Elle testte her tek `DF`/`LU` 500 ms sonra E03 üretir; gerçek kullanımda uygulama buton bırakılınca `DS`/`LX` gönderdiği için yalnız bağlantı kopunca oluşur.
+- **`LOG` çıktısı:** en yeni kayıt önce, her satır `LG,<sıra>,E<kod>,<açılış>,<saniye>`, sonunda `OK`. `<açılış>` kaydın oluştuğu açılışın sayacı (`BOOT` satırındaki `N`), `<saniye>` o açılıştan beri geçen süre. Örnek:
+  ```
+  LG,1,E03,7,42
+  LG,2,E01,7,15
+  LG,3,E08,5,0
+  OK
+  ```
+- **LED'ler:** Yeşil READY'de sürekli yanar, aksi halde 1 Hz yanıp söner. Sarı homing ve asansör hareketinde yanar. Kırmızı aktif arıza kodu kadar yanıp söner (ör. E03: 3 kez, 1.5 s ara); `X`'te sürekli yanar.
+- **Buzzer:** Her yeni arızada 150 ms bip. E04 ve E05'te kırmızı LED ile birlikte öter.
+- **Servis butonu (RB1):** Kısa basış = `C`, 3 s basılı tutma = `H`. Terminale `BTN,C` ya da `BTN,H` satırı ve ardından komutun cevabı (`OK`/`ER,n`) yazılır.
+
 ## Durum satırı
 
 ```
 ST,<durum>,<poz_mm>,<hedef_raf>,<vbat_mV>,<ariza>
 ```
 
-| Alan | Açıklama | M4'teki değer |
+| Alan | Açıklama | M5'teki değer |
 |---|---|---|
-| `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` | `BOOT` (homing yapılmadı), `HOMING`, `READY`, `FAULT` (tam durum makinesi M6) |
+| `durum` | Sistem durumu: `BOOT` `POST` `HOMING` `RESUME` `READY` `SLEEP` `FAULT` `ESTOP` | `ESTOP` (X), `FAULT` (E01, E02, E05), `HOMING`, `BOOT` (homing yapılmadı), `READY`. Uyarılar (E03, E04) durumu değiştirmez. (Tam durum makinesi M6) |
 | `poz_mm` | Çatal yüksekliği, mm (adım / 50, kesirli kısım atılır) | Gerçek değer; homing sırasında geçici olarak eksi olabilir |
 | `hedef_raf` | Son hedef raf, 0 = home | Gerçek değer (EEPROM) |
-| `vbat_mV` | Pil gerilimi, mV | `0` (M5) |
-| `ariza` | Aktif arıza kodu, `E00` = arıza yok | `E01`, `E02` asansörden (tam liste M5) |
+| `vbat_mV` | Pil gerilimi, mV (8 ölçümün ortalaması) | Gerçek değer; açılışta ilk 0.9 s `0` |
+| `ariza` | Aktif arıza kodu, `E00` = arıza yok. Birden fazlaysa en ciddisi: E05, E01/E02, E03, E04 | Gerçek değer |
 
-Örnekler: `ST,BOOT,0,2,0,E00` (açılış, son hedef raf 2), `ST,READY,10,0,0,E00` (G10 sonrası), `ST,FAULT,0,0,0,E02`
+Örnekler: `ST,BOOT,0,2,7400,E00` (açılış, son hedef raf 2), `ST,READY,10,0,7400,E00` (G10 sonrası), `ST,FAULT,0,0,7400,E02`, `ST,ESTOP,30,1,7400,E00`
 
 ## Açılış satırı
 
@@ -128,7 +154,7 @@ BOOT,FW=<aşama>,RST=<neden>,STA=<hex>,PCON=<hex>,EE=<OK|NEW>,N=<açılış>
 
 - `RST`: `POR` güç açılışı, `BOR` brown-out, `WDT` watchdog, `MCLR` reset butonu, `MCLRS` uykudayken reset butonu.
 - `STA`, `PCON`: reset nedeninin ham bitleri (teşhis için). `STA` = STATUS & 0x18 (TO, PD), `PCON` = PCON & 0x03 (POR, BOR).
-- `EE`: `OK` = ayarlar EEPROM'dan okundu; `NEW` = imza, sürüm ya da checksum geçersizdi, fabrika ayarı yüklendi (M5'te günlüğe E08).
+- `EE`: `OK` = ayarlar EEPROM'dan okundu; `NEW` = imza, sürüm ya da checksum geçersizdi, fabrika ayarı yüklendi (günlüğe E08).
 - `N`: açılış sayacı (EEPROM'da, her açılışta 1 artar).
 
 Örnek: `BOOT,FW=M4,RST=POR,STA=18,PCON=00,EE=OK,N=7`

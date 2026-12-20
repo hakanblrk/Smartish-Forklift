@@ -9,6 +9,7 @@
 //     - RB degisim kesmesi limit switch HIGH olunca adimlari keser.
 //  2) Durum makinesi (lift_task_10ms):
 //     IDLE -> homing durumlari -> HOLD <-> JOG / MOVING, her yerden FAULT.
+//     FAULT -(C)-> IDLE -(H)-> homing. Ariza kodlari fault.c icinde.
 //
 // Yon: DIR HIGH = yukari (varsayim; gercek devrede ters ise yalniz
 // lift_move_to() icindeki output_bit satiri degisir).
@@ -41,7 +42,6 @@ volatile int8  lift_limit_hit = 0;       // RB ISR kurar: limit durdurdu
 
 // Yalniz ana dongu
 int8  lift_state = LIFT_IDLE;
-int8  lift_fault_code = FAULT_NONE;
 int8  lift_homed = 0;                    // 1 = konum gecerli
 int16 lift_v = 0;                        // su anki hiz, adim/s
 int16 lift_vmax = 0;                     // bu hareketin tavan hizi
@@ -234,15 +234,29 @@ void lift_ramp_10ms(void)
 void lift_enter_fault(int8 code)
 {
    lift_stop_now();
-   lift_fault_code = code;
    lift_homed = 0;
    lift_state = LIFT_FAULT;
+   fault_raise(code);                    // gunluk, bip, ? satiri
 }
 
 int8 lift_is_homing(void)
 {
    return (lift_state >= LIFT_HOMING_RAISE &&
            lift_state <= LIFT_HOMING_SLOW_DOWN);
+}
+
+// Acil durdurma / pil kritik: hareketi hemen kes (rampasiz). Homing
+// yarim kaldiysa konum gecersiz: IDLE (yeni H gerekir). G, raf ya da jog
+// ise konum gecerli kalir: HOLD. Surucu acik kalir, catal kaymaz.
+void lift_halt(void)
+{
+   if (lift_is_homing()) {
+      lift_stop_now();
+      lift_state = LIFT_IDLE;
+   } else if (lift_state == LIFT_MOVING || lift_state == LIFT_JOG) {
+      lift_stop_now();
+      lift_state = LIFT_HOLD;
+   }
 }
 
 // Hizli inis: bulundugu yerden en fazla LIFT_SEARCH_STEPS asagi.
@@ -258,6 +272,10 @@ void lift_task_10ms(void)
 
    limit = input(PIN_LIMIT);             // 1 = basili ya da kablo kopuk
    lift_ramp_10ms();
+
+   // Acil durdurma ya da pil kritik: hareket varsa hemen kes.
+   if (fault_motion_check() != ER_NONE)
+      lift_halt();
 
    // Kablo izleme (homing yapilmis durumlarda): catal 5 mm ustundeyken
    // limit iki ardisik olcumde (20 ms) HIGH ise E01. Tek olcum gurultuyle
@@ -322,7 +340,6 @@ void lift_task_10ms(void)
       if (lift_limit_hit) {
          lift_set_pos(0);                // sifir noktasi burasi
          lift_homed = 1;
-         lift_fault_code = FAULT_NONE;
          lift_state = LIFT_HOLD;
       } else {
          lift_enter_fault(FAULT_E02);
@@ -350,8 +367,13 @@ void lift_task_10ms(void)
       }
       // JOG: deadman dolarsa ya da yon degistiyse yavaslayip dur;
       // durunca istek hala varsa (yeni yone) yeniden kalk.
-      if (lift_jog_deadman > 0)
+      // Sure tekrar komutu gelmeden dolarsa baglanti kopmus demektir
+      // (uygulama birakinca LX gonderir; LX sureyi dogrudan sifirlar).
+      if (lift_jog_deadman > 0) {
          lift_jog_deadman--;
+         if (lift_jog_deadman == 0)
+            fault_raise(FAULT_E03);
+      }
       if (lift_running) {
          if (lift_jog_deadman == 0 || lift_dir_up != lift_jog_up)
             lift_stop_soft();
@@ -369,7 +391,7 @@ void lift_task_10ms(void)
       break;
    }
 
-   // Sari LED: homing ya da asansor hareketi (desenler M5'te ui.c'ye)
+   // Sari LED: homing ya da asansor hareketi (diger LED'ler ui.c'de)
    output_bit(PIN_LED_Y, lift_is_homing() || lift_running);
 }
 
@@ -377,13 +399,21 @@ void lift_task_10ms(void)
 // Komutlar (comm.c cagirir). Donus degeri cevap kodudur.
 // =====================================================================
 
-// H: homing. Her durumdan kabul edilir (arizadan cikis yolu da budur).
+// H: homing. Arizadan (E01/E02) sonra once C gerekir: ariza nedeni
+// gorulmeden catal yeniden hareket etmesin.
 int8 lift_cmd_home(void)
 {
+   int8 r;
+
+   r = fault_motion_check();
+   if (r != ER_NONE)
+      return r;
+   if (lift_state == LIFT_FAULT)
+
+      return ER_FAULT;
    lift_stop_now();
    output_low(PIN_STEP_EN);              // surucu aktif (tork var)
    lift_homed = 0;
-   lift_fault_code = FAULT_NONE;
    lift_limit_cnt = 0;
    lift_set_pos(0);                      // gecici sifir: bagil hareket icin
 
@@ -400,7 +430,13 @@ int8 lift_cmd_home(void)
 // Hareket komutlari icin ortak izin kontrolu.
 int8 lift_check_ready(void)
 {
+   int8 r;
+
+   r = fault_motion_check();             // acil durdurma, pil kritik
+   if (r != ER_NONE)
+      return r;
    if (lift_state == LIFT_FAULT)
+
       return ER_FAULT;
    if (!lift_homed)
       return ER_DENIED;                  // once homing
@@ -509,6 +545,14 @@ int8 lift_cmd_stop(void)
       lift_stop_soft();                  // durunca task HOLD'a gecer
    }
    return ER_NONE;
+}
+
+// C: asansor arizasi temizlendi (fault_clear basarili). Konum hala
+// gecersiz: IDLE, yani yeni bir H gerekir.
+void lift_clear_fault(void)
+{
+   if (lift_state == LIFT_FAULT)
+      lift_state = LIFT_IDLE;
 }
 
 // =====================================================================
