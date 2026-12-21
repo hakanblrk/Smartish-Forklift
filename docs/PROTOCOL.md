@@ -2,11 +2,11 @@
 
 Forklift ile telefon uygulaması arasındaki metin protokolü. Kod ile birebir tutarlıdır: [`firmware/comm.c`](../firmware/comm.c), sabitler [`firmware/config.h`](../firmware/config.h).
 
-Sürüm: M6 (2026-12-20). Henüz yazılmamış komutların hangi aşamada geleceği tabloda belirtilmiştir.
+Sürüm: M6. Tablodaki bütün komutlar firmware'de vardır.
 
 ## Bağlantı
 
-- HC-05/HC-06, 9600 bps, 8 veri biti, parite yok, 1 stop biti (8N1).
+- HM-10 (BLE; servis FFE0, karakteristik FFE1), 9600 bps, 8 veri biti, parite yok, 1 stop biti (8N1).
 - Tüm metin ASCII'dir.
 
 ## Satır biçimi (telefondan forklifte)
@@ -76,7 +76,7 @@ Her komut satırına tam olarak bir cevap satırı gelir (boş satır hariç).
 
 ## Asansör davranışı
 
-- **Homing şart:** Açılışta konum bilinmez. `H` gelmeden `LU`, `LD` ve `G` `ER,4` döner (M6'da açılışta otomatik homing gelecek).
+- **Homing şart:** Açılışta konum bilinmez. `H` gelmeden `LU`, `LD` ve `G` `ER,4` döner. POST geçerse homing açılışta otomatik yapılır.
 - **Homing adımları:**
   1. Limit zaten basılıysa önce 5 mm yukarı çıkılır ve limitin bırakılması beklenir.
   2. 8 mm/s ile aşağı inilir. Limit basılınca (RB değişim kesmesi) hareket kesilir.
