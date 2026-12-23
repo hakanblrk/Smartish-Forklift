@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <!-- viewport-fit=cover: yatay tutuşta çentik payını stil.css kendisi verir -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Akıllı Forklift Kumandası</title>
+  <link rel="stylesheet" href="stil.css">
+</head>
+<body>
+
+  <!-- Üst şerit: her sekmede görünür. Değerleri A1'de "?" cevabı dolduracak. -->
+  <header>
+    <div class="serit">
+      <span id="baglanti" class="rozet">Bağlı değil</span>
+      <span class="deger">Durum <b id="durum">–</b></span>
+      <span class="deger">Yükseklik <b id="yukseklik">–</b></span>
+      <span class="deger">Son raf <b id="sonRaf">–</b></span>
+      <span class="deger">Pil <b id="pil">–</b></span>
+      <span class="deger">Arıza <b id="ariza">–</b></span>
+    </div>
+    <nav>
+      <button data-sekme="kumanda" aria-pressed="true">Kumanda</button>
+      <button data-sekme="servis" aria-pressed="false">Servis</button>
+      <button id="btnBaglan" disabled>Bağlan</button>
+      <button id="btnSimulasyon">Simülasyon</button>
+    </nav>
+    <button id="btnAcil" disabled>ACİL DURDUR</button>
+  </header>
+
+  <main>
+    <!-- Kumanda: solda sürüş, sağda asansör (iki başparmak), ortada tek dokunuşlar -->
+    <section id="kumanda">
+      <p class="not">A0 aşaması: bu sekmedeki butonlar henüz çalışmıyor. Denemek için Simülasyon'u aç, Servis sekmesine geç.</p>
+
+      <div class="surus">
+        <button class="ileri" disabled aria-label="İleri">▲</button>
+        <button class="sol" disabled aria-label="Yerinde sola dön">◀</button>
+        <button class="sag" disabled aria-label="Yerinde sağa dön">▶</button>
+        <button class="geri" disabled aria-label="Geri">▼</button>
+      </div>
+
+      <div class="orta">
+        <label>Sürüş hızı <input type="range" min="0" max="100" value="60" disabled></label>
+        <div class="sira">
+          <button disabled>Raf 1</button>
+          <button disabled>Raf 2</button>
+          <button disabled>Raf 3</button>
+        </div>
+        <div class="sira">
+          <button disabled>Homing</button>
+          <button disabled>mm'ye git</button>
+          <button disabled>Temizle</button>
+        </div>
+      </div>
+
+      <div class="asansor">
+        <button disabled>Yukarı</button>
+        <button disabled>Dur</button>
+        <button disabled>Aşağı</button>
+      </div>
+    </section>
+
+    <!-- Servis: ham terminal. LOG tablosu ve FR A4'te eklenecek. -->
+    <section id="servis" hidden>
+      <div id="terminal" role="log"></div>
+      <div class="hazir">
+        <button data-komut="?">?</button>
+        <button data-komut="H">H</button>
+        <button data-komut="G40">G40</button>
+        <button data-komut="R1">R1</button>
+        <button data-komut="LOG">LOG</button>
+        <label><input type="checkbox" id="hamPaket"> Ham paketleri göster</label>
+        <button id="btnTerminalSil">Ekranı sil</button>
+      </div>
+      <form id="komutFormu">
+        <input id="komutKutusu" type="text" placeholder="Komut yaz (ör. V50)" aria-label="Komut"
+               autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="send">
+        <button type="submit">Gönder</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Sıra önemli: arayuz.js diğer ikisini kullanır. "type=module" kullanılmadı,
+       çünkü modüller dosyaya çift tıklayınca (file://) yüklenmez. -->
+  <script src="protokol.js"></script>
+  <script src="simulasyon.js"></script>
+  <script src="arayuz.js"></script>
+</body>
+</html>

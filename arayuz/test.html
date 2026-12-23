@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A0 testleri</title>
+  <style>
+    body { margin: 16px; background: #14171c; color: #eceff3; font: 15px/1.6 sans-serif; }
+    .gecti { color: #5fd08a; }
+    .kaldi { color: #ff8f85; }
+  </style>
+</head>
+<body>
+  <h1>A0 testleri</h1>
+  <p id="ozet"></p>
+  <ol id="sonuclar"></ol>
+
+  <script src="protokol.js"></script>
+  <script src="simulasyon.js"></script>
+  <script>
+    // Her test bir beklenen ve bir gerçek değeri karşılaştırır.
+    let gecen = 0, kalan = 0;
+    function dene(ad, gercek, beklenen) {
+      const g = JSON.stringify(gercek), b = JSON.stringify(beklenen);
+      const oldu = g === b;
+      oldu ? gecen++ : kalan++;
+      const li = document.createElement("li");
+      li.className = oldu ? "gecti" : "kaldi";
+      li.textContent = oldu ? `GEÇTİ  ${ad}` : `KALDI  ${ad} | beklenen ${b} | gelen ${g}`;
+      document.getElementById("sonuclar").append(li);
+    }
+
+    // Verilen paketleri sırayla ayırıcıya verir, çıkan satırları döner.
+    function ayir(paketler) {
+      const satirlar = [];
+      const a = new SatirAyirici((s) => satirlar.push(s));
+      paketler.forEach((p) => a.ekle(p));
+      return satirlar;
+    }
+
+    // --- 1) Satır ayırıcı ---
+    const ST = "ST,READY,40,2,7900,E00";
+    dene("Tek pakette tek satır", ayir(["OK\r\n"]), ["OK"]);
+    dene("Bölünmüş satır (iki paket)", ayir(["ST,READY,40,2,79", "00,E00\r\n"]), [ST]);
+    dene("Birleşik satırlar (tek paket)", ayir(["OK\r\nER,4\r\n" + ST + "\r\n"]), ["OK", "ER,4", ST]);
+    dene("Bir buçuk satır, sonra kalanı", ayir(["OK\r\nST,READ", "Y,40,2,7900,E00\r\n"]), ["OK", ST]);
+    dene("\\r ve \\n ayrı paketlerde", ayir(["OK\r", "\nER,1\r", "\n"]), ["OK", "ER,1"]);
+    dene("Harf harf gelen satır", ayir([...(ST + "\r\n")]), [ST]);
+    dene("Boş satır yok sayılır", ayir(["\r\n\r\nOK\r\n"]), ["OK"]);
+    dene("Sonu gelmeyen satır işlenmez", ayir(["ST,READY"]), []);
+    dene("Satır sonu hiç gelmezse tampon sınırlı kalır",
+         ayir(["x".repeat(250)]).map((s) => s.length), [100, 100]);
+    {
+      const satirlar = [];
+      const a = new SatirAyirici((s) => satirlar.push(s));
+      a.ekle("ST,REA"); a.temizle(); a.ekle("OK\r\n");
+      dene("Bağlantı kopunca yarım satır atılır", satirlar, ["OK"]);
+    }
+    {
+      // Aynı metni 500 kez rastgele yerlerden böl: sonuç hep aynı olmalı
+      const satirlar = ["BOOT,FW=M6,RST=POR,STA=18,PCON=00,N=14", "AUTO,H", "OK", ST, "ER,5"];
+      const metin = satirlar.join("\r\n") + "\r\n";
+      let hatali = 0;
+      for (let i = 0; i < 500; i++) {
+        const paketler = [];
+        for (let k = 0; k < metin.length; ) {
+          const boy = 1 + Math.floor(Math.random() * 20);
+          paketler.push(metin.slice(k, k + boy));
+          k += boy;
+        }
+        if (ayir(paketler).join("|") !== satirlar.join("|")) hatali++;
+      }
+      dene("500 rastgele bölme, hatalı sayısı", hatali, 0);
+    }
+
+    // --- 2) Satır çözücü ---
+    dene("ST çözülür", mesajCoz(ST),
+         { tur: "ST", durum: "READY", mm: 40, raf: 2, pilMv: 7900, ariza: "E00" });
+    dene("ST eksi yükseklik", mesajCoz("ST,HOMING,-12,0,0,E00").mm, -12);
+    dene("Eksik ST tanınmaz", mesajCoz("ST,READY,40,2"), { tur: "BILINMEYEN" });
+    dene("Bozuk ST tanınmaz", mesajCoz("ST,READY,4x,2,7900,E00"), { tur: "BILINMEYEN" });
+    dene("ER,4 çözülür", mesajCoz("ER,4"), { tur: "ER", kod: 4 });
+    dene("LG çözülür", mesajCoz("LG,1,E03,7,42"),
+         { tur: "LG", sira: 1, ariza: "E03", acilis: 7, saniye: 42 });
+    dene("AUTO ve BTN çözülür", [mesajCoz("AUTO,R2"), mesajCoz("BTN,C")],
+         [{ tur: "AUTO", komut: "R2" }, { tur: "BTN", komut: "C" }]);
+    dene("BOOT çözülür", mesajCoz("BOOT,FW=M6,RST=POR,STA=18,PCON=00,N=14").acilis, 14);
+    dene("POST çözülür", mesajCoz("POST,EE=OK,VB=7900,LIM=0,OK"),
+         { tur: "POST", eeprom: "OK", pilMv: 7900, limit: 0, sonuc: "OK" });
+    dene("Yankı (loopback) tanınmaz ama hata vermez", mesajCoz("?"), { tur: "BILINMEYEN" });
+
+    // --- 3) Sahte forklift: cevap kodları PROTOCOL.md ile aynı mı? ---
+    // Zamanlayıcı çalıştırılmaz; komutlar doğrudan verilir.
+    function komutlar(f, liste) { return liste.map((k) => k + "=" + f.calistir(k)); }
+    {
+      const f = new SahteForklift(() => {});
+      f.baslat(); f.durdur();
+      dene("Homing öncesi izinler", komutlar(f, ["LU", "G40", "R1", "S1", "LX", "DS", "DF"]),
+           ["LU=4", "G40=4", "R1=4", "S1=4", "LX=0", "DS=0", "DF=0"]);
+      dene("V kuralları", komutlar(f, ["V50", "V0", "V100", "V007", "V", "V101", "V1000", "V0007", "V5X", "VX"]),
+           ["V50=0", "V0=0", "V100=0", "V007=0", "V=2", "V101=2", "V1000=2", "V0007=2", "V5X=2", "VX=1"]);
+      dene("Raf ve tanımsız komutlar", komutlar(f, ["R0", "R4", "S9", "R", "RX", "R12", "G151", "GX", "ABC", "DX"]),
+           ["R0=2", "R4=2", "S9=2", "R=1", "RX=1", "R12=1", "G151=2", "GX=1", "ABC=1", "DX=1"]);
+      f.homing(); f.hareketEt(1000); f.hareketEt(1000); f.hareketEt(1000);   // homing bitti, rafa çıkıyor
+      dene("Otomatik rafa çıkarken G reddedilir", f.calistir("G10"), 4);
+      f.hareketEt(1000);
+      dene("Raf 1'e vardı", f.konum(), 40);
+      dene("Kayıtsız raf", f.calistir("R3"), 4);
+      dene("X kilidi ve C", komutlar(f, ["X", "DF", "G10", "H", "C", "G10"]),
+           ["X=0", "DF=4", "G10=4", "H=4", "C=0", "G10=0"]);
+      f.gidecek = "";
+      f.yaz("ABCDEFGHIJKLMNOPQ\n\r\nds\n");      // 17 karakter, boş satır, küçük harf
+      dene("Uzun satır ER,3; boş satır sessiz; küçük harf geçerli", f.gidecek, "ER,3\r\nOK\r\n");
+    }
+
+    const ozet = document.getElementById("ozet");
+    ozet.textContent = `${gecen} test geçti, ${kalan} test kaldı`;
+    ozet.className = kalan === 0 ? "gecti" : "kaldi";
+  </script>
+</body>
+</html>
