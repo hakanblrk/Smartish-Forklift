@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>A0 testleri</title>
+  <title>Arayüz testleri</title>
   <style>
     body { margin: 16px; background: #14171c; color: #eceff3; font: 15px/1.6 sans-serif; }
     .gecti { color: #5fd08a; }
@@ -11,12 +11,13 @@
   </style>
 </head>
 <body>
-  <h1>A0 testleri</h1>
+  <h1>Arayüz testleri</h1>
   <p id="ozet"></p>
   <ol id="sonuclar"></ol>
 
   <script src="protokol.js"></script>
   <script src="simulasyon.js"></script>
+  <script src="ble.js"></script>
   <script>
     // Her test bir beklenen ve bir gerçek değeri karşılaştırır.
     let gecen = 0, kalan = 0;
@@ -113,9 +114,68 @@
       dene("Uzun satır ER,3; boş satır sessiz; küçük harf geçerli", f.gidecek, "ER,3\r\nOK\r\n");
     }
 
-    const ozet = document.getElementById("ozet");
-    ozet.textContent = `${gecen} test geçti, ${kalan} test kaldı`;
-    ozet.className = kalan === 0 ? "gecti" : "kaldi";
+    // --- 4) Bluetooth katmanı ---
+    // Gerçek modül yerine, yazılanları kaydeden sahte bir karakteristik.
+    const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function sahteKarakteristik(ozellikler) {
+      const k = new EventTarget();
+      Object.assign(k, { properties: ozellikler, yazilan: [], yontem: "", ayniAnda: 0, enCok: 0 });
+      const yazici = (ad) => async (baytlar) => {
+        k.yontem = ad;
+        k.ayniAnda++;
+        k.enCok = Math.max(k.enCok, k.ayniAnda);   // aynı anda kaç yazma vardı
+        await bekle(5);
+        k.ayniAnda--;
+        k.yazilan.push(new TextDecoder().decode(baytlar));
+      };
+      k.writeValueWithoutResponse = yazici("onaysız");
+      k.writeValueWithResponse = yazici("onaylı");
+      k.writeValue = yazici("eski");
+      return k;
+    }
+
+    async function bleTestleri() {
+      const gelen = [];
+      let kopma = 0, hataSayisi = 0;
+      const b = new BleBaglanti((p) => gelen.push(p), () => kopma++, () => hataSayisi++);
+      const k = sahteKarakteristik({ writeWithoutResponse: true, write: true, notify: true });
+      b.karakteristik = k;
+      b.acik = true;
+
+      b.yaz("?\n"); b.yaz("V50\n"); b.yaz("LOG\n");
+      await bekle(100);
+      dene("BLE: yazmalar sırayla gider", k.yazilan, ["?\n", "V50\n", "LOG\n"]);
+      dene("BLE: aynı anda en çok bir yazma", k.enCok, 1);
+      dene("BLE: önce onaysız yazma seçilir", k.yontem, "onaysız");
+
+      k.yazilan = [];
+      b.yaz("x".repeat(45));
+      await bekle(100);
+      dene("BLE: uzun metin 20 baytlık paketlere bölünür", k.yazilan.map((p) => p.length), [20, 20, 5]);
+
+      k.properties = { write: true };
+      b.yaz("H\n");
+      await bekle(50);
+      dene("BLE: onaysız yoksa onaylı yazma", k.yontem, "onaylı");
+
+      b.veriGeldi({ target: { value: new DataView(new TextEncoder().encode("OK\r\n").buffer) } });
+      dene("BLE: bildirim metne çevrilir", gelen, ["OK\r\n"]);
+
+      k.writeValueWithResponse = async () => { throw new Error("deneme"); };
+      b.yaz("H\n"); b.yaz("H\n");
+      await bekle(50);
+      dene("BLE: yazma hatası bildirilir, kuyruk boşalır", [hataSayisi, b.kuyruk.length, b.yaziyor], [1, 0, false]);
+
+      b.kapandi(); b.kapandi();
+      dene("BLE: kopma bir kez bildirilir", [kopma, b.acik], [1, false]);
+    }
+
+    bleTestleri().then(() => {
+      const ozet = document.getElementById("ozet");
+      ozet.textContent = `${gecen} test geçti, ${kalan} test kaldı`;
+      ozet.className = kalan === 0 ? "gecti" : "kaldi";
+    });
   </script>
 </body>
 </html>

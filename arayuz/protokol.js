@@ -61,6 +61,14 @@ const HATA_METNI = {
   5: "Aktif arıza var",
 };
 
+const DURUM_METNI = {
+  BOOT: "Homing yapılmadı",
+  HOMING: "Homing yapılıyor",
+  READY: "Hazır",
+  FAULT: "Arıza",
+  ESTOP: "Acil durdurma",
+};
+
 const ARIZA_METNI = {
   E00: "Arıza yok",
   E01: "Limit switch kablosu",
@@ -136,9 +144,15 @@ function mesajAcikla(m) {
 }
 
 function durumAcikla(m) {
-  // Konum yalnız READY'de kesindir (homing yapılmış demektir).
-  const yukseklik = m.durum === "READY" ? `${m.mm} mm` : "konum bilinmiyor";
-  // Pil ortalaması dolana kadar forklift 0 gönderir; bu arıza değildir.
-  const pil = m.pilMv === 0 ? "pil ölçülüyor" : `pil ${(m.pilMv / 1000).toFixed(2)} V`;
-  return `${m.durum}, ${yukseklik}, son raf ${m.raf}, ${pil}, ${ARIZA_METNI[m.ariza]}`;
+  return `${DURUM_METNI[m.durum]}, konum ${konumMetni(m)}, son raf ${m.raf}, pil ${pilMetni(m.pilMv)}, ${ARIZA_METNI[m.ariza]}`;
+}
+
+// Konum yalnız READY'de kesindir (homing yapılmış demektir).
+function konumMetni(m) {
+  return m.durum === "READY" ? `${m.mm} mm` : "bilinmiyor";
+}
+
+// Pil ortalaması dolana kadar forklift 0 gönderir; bu arıza değildir.
+function pilMetni(mv) {
+  return mv === 0 ? "ölçülüyor" : `${(mv / 1000).toFixed(2)} V`;
 }

@@ -9,7 +9,7 @@
 </head>
 <body>
 
-  <!-- Üst şerit: her sekmede görünür. Değerleri A1'de "?" cevabı dolduracak. -->
+  <!-- Üst şerit: her sekmede görünür. Değerleri "?" cevabı doldurur. -->
   <header>
     <div class="serit">
       <span id="baglanti" class="rozet">Bağlı değil</span>
@@ -22,7 +22,7 @@
     <nav>
       <button data-sekme="kumanda" aria-pressed="true">Kumanda</button>
       <button data-sekme="servis" aria-pressed="false">Servis</button>
-      <button id="btnBaglan" disabled>Bağlan</button>
+      <button id="btnBaglan">Bağlan</button>
       <button id="btnSimulasyon">Simülasyon</button>
     </nav>
     <button id="btnAcil" disabled>ACİL DURDUR</button>
@@ -31,7 +31,7 @@
   <main>
     <!-- Kumanda: solda sürüş, sağda asansör (iki başparmak), ortada tek dokunuşlar -->
     <section id="kumanda">
-      <p class="not">A0 aşaması: bu sekmedeki butonlar henüz çalışmıyor. Denemek için Simülasyon'u aç, Servis sekmesine geç.</p>
+      <p id="mesaj">A1 sürümü: bağlantı ve durum şeridi çalışır, bu sekmedeki butonlar henüz pasif.</p>
 
       <div class="surus">
         <button class="ileri" disabled aria-label="İleri">▲</button>
@@ -71,6 +71,7 @@
         <button data-komut="R1">R1</button>
         <button data-komut="LOG">LOG</button>
         <label><input type="checkbox" id="hamPaket"> Ham paketleri göster</label>
+        <label><input type="checkbox" id="tumCihazlar"> Tüm Bluetooth cihazlarını listele</label>
         <button id="btnTerminalSil">Ekranı sil</button>
       </div>
       <form id="komutFormu">
@@ -81,10 +82,11 @@
     </section>
   </main>
 
-  <!-- Sıra önemli: arayuz.js diğer ikisini kullanır. "type=module" kullanılmadı,
+  <!-- Sıra önemli: arayuz.js diğerlerini kullanır. "type=module" kullanılmadı,
        çünkü modüller dosyaya çift tıklayınca (file://) yüklenmez. -->
   <script src="protokol.js"></script>
   <script src="simulasyon.js"></script>
+  <script src="ble.js"></script>
   <script src="arayuz.js"></script>
 </body>
 </html>

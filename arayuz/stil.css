@@ -9,6 +9,7 @@
   --soluk: #a3adba;
   --yesil: #5fd08a;
   --mavi: #7db7ff;
+  --sari: #f2c14e;
   --kirmizi: #d92d2d;
   --hata: #ff8f85;
 }
@@ -59,6 +60,11 @@ header {
 .serit { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
 .deger { color: var(--soluk); white-space: nowrap; }
 .deger b { color: var(--yazi); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Durum renkleri forkliftteki LED'lerle aynı anlamda: yeşil hazır,
+   sarı homing / uyarı, kırmızı arıza */
+.deger b.iyi   { color: var(--yesil); }
+.deger b.uyari { color: var(--sari); }
+.deger b.kotu  { color: var(--hata); }
 .rozet { padding: 2px 10px; border-radius: 99px; background: var(--kutu); color: var(--soluk); }
 .rozet.acik { color: var(--yesil); }
 
@@ -85,7 +91,7 @@ main { flex: 1; min-height: 0; } /* min-height: 0 olmazsa terminal taşar, kayma
   grid-template-rows: auto 1fr;
   gap: 8px 16px;
 }
-.not { grid-column: 1 / -1; margin: 0; color: var(--soluk); }
+#mesaj { grid-column: 1 / -1; margin: 0; color: var(--soluk); }
 
 .surus {
   display: grid;
@@ -128,7 +134,8 @@ main { flex: 1; min-height: 0; } /* min-height: 0 olmazsa terminal taşar, kayma
 #terminal .aciklama { margin-left: 14px; color: var(--soluk); }
 
 .hazir { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.hazir label { display: flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 auto 0 6px; }
+.hazir label { display: flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 6px; }
+#btnTerminalSil { margin-left: auto; }
 
 #komutFormu { display: flex; gap: 6px; }
 #komutKutusu {
