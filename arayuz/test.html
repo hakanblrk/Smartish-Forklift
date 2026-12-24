@@ -16,6 +16,7 @@
   <ol id="sonuclar"></ol>
 
   <script src="protokol.js"></script>
+  <script src="metinler.js"></script>
   <script src="simulasyon.js"></script>
   <script src="ble.js"></script>
   <script src="kuyruk.js"></script>
@@ -114,6 +115,44 @@
       f.gidecek = "";
       f.yaz("ABCDEFGHIJKLMNOPQ\n\r\nds\n");      // 17 karakter, boş satır, küçük harf
       dene("Uzun satır ER,3; boş satır sessiz; küçük harf geçerli", f.gidecek, "ER,3\r\nOK\r\n");
+    }
+
+    {
+      // Arızalar: zamanı elle ilerlet
+      const ilerlet = (f, sn) => { for (let i = 0; i < sn * 10; i++) { f.gecenMs += 100; f.arizalariDenetle(); f.hareketEt(0.1); } };
+      const durum = (f) => { f.gidecek = ""; f.durumYaz(); const m = mesajCoz(f.gidecek.trim()); return [m.durum, m.ariza]; };
+      const hazirla = () => { const f = new SahteForklift(() => {}); f.baslat(); f.durdur(); f.post(); ilerlet(f, 20); return f; };
+
+      let f = hazirla();
+      dene("Açılışta homing ve son rafa çıkış", [...durum(f), Math.round(f.konum())], ["READY", "E00", 40]);
+      f.kabloKopuk = true; ilerlet(f, 1);
+      dene("Kablo kopunca E01", durum(f), ["FAULT", "E01"]);
+      dene("E01'de izinler: C'den önce H reddedilir", komutlar(f, ["LU", "G10", "H", "DF", "C", "G10", "H"]),
+           ["LU=5", "G10=5", "H=5", "DF=0", "C=0", "G10=4", "H=0"]);
+      ilerlet(f, 5);
+      dene("Kablo hâlâ kopuksa homing yine E01", durum(f), ["FAULT", "E01"]);
+      f.kabloKopuk = false; komutlar(f, ["C", "H"]); ilerlet(f, 30);
+      dene("Kablo düzelince C ve H ile hazır", durum(f), ["READY", "E00"]);
+
+      f = hazirla();
+      f.gercekPilMv = 6300; ilerlet(f, 1);
+      dene("Pil 6.3 V: E04 yalnız uyarı", [...durum(f), f.calistir("DF")], ["READY", "E04", 0]);
+      f.gercekPilMv = 5900; ilerlet(f, 1);
+      dene("Pil 5.9 V: E05, hareket ve C reddedilir", [...durum(f), ...komutlar(f, ["DF", "G10", "H", "C"])],
+           ["FAULT", "E05", "DF=5", "G10=5", "H=5", "C=5"]);
+      f.gercekPilMv = 7900; ilerlet(f, 1);
+      dene("Pil dolunca E05 ancak C ile kalkar", [durum(f), f.calistir("C"), durum(f)], [["FAULT", "E05"], 0, ["READY", "E00"]]);
+    }
+
+    // --- Açıklama metinleri ---
+    {
+      const st = (durum, ariza = "E00") => ({ durum, ariza, mm: 40 });
+      dene("ER,4 nedenleri", [redNedeni(4, "R3", st("READY")), redNedeni(4, "G10", st("READY")), redNedeni(4, "LU", st("BOOT")), redNedeni(4, "DF", st("ESTOP"))],
+           ["raf kayıtlı değil ya da çatal hareket ediyor.", "çatal hareket ediyor, durmasını bekle.", "önce homing yapılmalı.", "acil durdurma aktif, önce Temizle'ye bas."]);
+      dene("ER,5 çözümü arızaya göre", redNedeni(5, "H", st("FAULT", "E05")), ARIZA_COZUMU.E05);
+      dene("Durum bilinmiyorsa genel metin", [redNedeni(4, "R1", null), redNedeni(5, "R1", null)], ["Şu an izin yok", "Aktif arıza var"]);
+      dene("Komut adları", ["R1", "R2", "R3", "S2", "G40", "V50", "DF"].map(komutAdi),
+           ["Raf 1'e git", "Raf 2'ye git", "Raf 3'e git", "Raf 2 kaydı", "40 mm'ye git", "Hız %50", "İleri"]);
     }
 
     // --- 4) Bluetooth katmanı ---

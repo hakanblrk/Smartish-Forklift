@@ -6,7 +6,8 @@
 //
 // Bilerek basit bırakılanlar:
 //   - Hızlanma rampası yok, çatal sabit hızla gider.
-//   - Sleep (A4'te) ve E01/E02/E04/E05 arızaları (A3'te) henüz yok.
+//   - Sleep (A4'te) henüz yok.
+//   - Pil gerilimi ve limit kablosu elle değiştirilir (Servis'teki butonlar).
 //   - LOG dökümü sırasında firmware komut işlemez; burada döküm anlıktır.
 //
 // Kullanım:  baslat() = enerji ver,  durdur() = enerjiyi kes,
@@ -34,6 +35,10 @@ class SahteForklift {
     this.eeprom = { raflar: [40, 90, null], sonRaf: 1, hiz: 60, acilis: 13,
                     gunluk: [], imzaBozuk: false };
     this.fiziksel = 30;          // çatalın gerçek yüksekliği, mm (0 = limit switch)
+
+    // Denemek için dışarıdan değiştirilen "donanım"
+    this.gercekPilMv = 7900;
+    this.kabloKopuk = false;     // limit switch NC: kopuk kablo "basılı" görünür
   }
 
   // --- Enerji ---------------------------------------------------------
@@ -47,7 +52,10 @@ class SahteForklift {
     this.pilMv = 0;
     this.acilDurum = false;      // X kilidi
     this.e03BitisMs = 0;
-    this.asansor = "IDLE";       // IDLE, HOMING, MOVING, JOG, HOLD
+    this.asansorArizasi = null;  // E01 / E02
+    this.pilKritik = false;      // E05: C gelene kadar kilitli
+    this.pilDusuk = false;       // E04: gerilim yükselince kalkar
+    this.asansor = "IDLE";       // IDLE, HOMING, MOVING, JOG, HOLD, FAULT
     this.homingYapildi = false;
     this.sifir = 0;              // konumun ölçüldüğü nokta (homing bunu düzeltir)
     this.adimlar = [];           // yapılacak hareketler: {hedef, hiz}
@@ -114,7 +122,7 @@ class SahteForklift {
       this.asansoruKes();
       return 0;
     }
-    if (satir === "C") { this.acilDurum = false; this.e03BitisMs = 0; return 0; }
+    if (satir === "C") return this.temizle();
     if (satir === "H") return this.homing();
     if (satir === "LX") { this.asansoruKes(); return 0; }
     if (satir === "LU") return this.jog(150);
@@ -124,7 +132,8 @@ class SahteForklift {
     if (satir === "FR") { this.eeprom.imzaBozuk = true; return 0; }
     if (satir === "DS") { this.surusVar = false; return 0; }
     if (/^D[FBLR]$/.test(satir)) {
-      if (this.acilDurum) return 4;
+      const izin = this.genelIzin();
+      if (izin !== 0) return izin;
       this.surusVar = true;
       this.surusBitisMs = this.gecenMs + HAREKET_SURESI_MS;
       return 0;
@@ -171,11 +180,64 @@ class SahteForklift {
   durumYaz() {
     let durum = "READY";
     if (this.acilDurum) durum = "ESTOP";
+    else if (this.asansor === "FAULT" || this.pilKritik) durum = "FAULT";
     else if (this.asansor === "HOMING") durum = "HOMING";
     else if (!this.homingYapildi) durum = "BOOT";
-    const ariza = this.gecenMs < this.e03BitisMs ? "E03" : "E00";
+    // Birden fazla arıza varsa en ciddisi yazılır
+    let ariza = "E00";
+    if (this.pilDusuk) ariza = "E04";
+    if (this.gecenMs < this.e03BitisMs) ariza = "E03";
+    if (this.asansorArizasi) ariza = this.asansorArizasi;
+    if (this.pilKritik) ariza = "E05";
     // Math.trunc: firmware'deki tamsayı bölme gibi kesirli kısmı atar
     this.gonder(`ST,${durum},${Math.trunc(this.konum())},${this.eeprom.sonRaf},${this.pilMv},${ariza}`);
+  }
+
+  // --- Arızalar -------------------------------------------------------
+
+  // Bütün hareketler için ortak izin (firmware: fault_motion_check)
+  genelIzin() {
+    if (this.acilDurum) return 4;
+    return this.pilKritik ? 5 : 0;
+  }
+
+  temizle() {
+    if (this.pilKritik && this.pilMv < 6200) return 5;     // pil hâlâ kritik
+    this.pilKritik = false;
+    this.acilDurum = false;
+    this.asansorArizasi = null;
+    this.e03BitisMs = 0;
+    if (this.asansor === "FAULT") this.asansor = "IDLE";   // yeniden homing gerekir
+    return 0;
+  }
+
+  asansorArizasiVer(kod) {
+    this.adimlar = [];
+    this.homingYapildi = false;
+    this.rafaDon = false;
+    this.asansor = "FAULT";
+    this.asansorArizasi = kod;
+    this.gunlugeYaz(kod);
+  }
+
+  arizalariDenetle() {
+    if (!this.postBitti) return;                 // ilk ölçümler dolmadı
+    this.pilMv = this.gercekPilMv;
+    if (!this.pilKritik && this.pilMv < 6000) {
+      this.pilKritik = true;
+      this.surusVar = false;
+      this.asansoruKes();
+      this.gunlugeYaz("E05");
+    }
+    if (!this.pilDusuk && this.pilMv < 6400) {
+      this.pilDusuk = true;
+      this.gunlugeYaz("E04");
+    } else if (this.pilMv > 6600) {
+      this.pilDusuk = false;
+    }
+    // Çatal 5 mm'nin üstündeyken limit basılı görünemez: kablo kopuk
+    const izleniyor = ["MOVING", "JOG", "HOLD"].includes(this.asansor);
+    if (izleniyor && this.kabloKopuk && this.konum() > 5) this.asansorArizasiVer("E01");
   }
 
   // --- Arıza günlüğü --------------------------------------------------
@@ -198,12 +260,18 @@ class SahteForklift {
     return this.fiziksel - this.sifir;
   }
 
+  // Asansör hareketleri için izin (firmware: lift_check_ready)
   hareketIzni() {
-    return this.acilDurum || !this.homingYapildi ? 4 : 0;
+    const izin = this.genelIzin();
+    if (izin !== 0) return izin;
+    if (this.asansor === "FAULT") return 5;
+    return this.homingYapildi ? 0 : 4;
   }
 
   homing() {
-    if (this.acilDurum) return 4;
+    const izin = this.genelIzin();
+    if (izin !== 0) return izin;
+    if (this.asansor === "FAULT") return 5;      // önce C gerekir
     this.homingYapildi = false;
     this.sifir = this.fiziksel;  // geçici sıfır: inerken konum bu yüzden eksi görünür
     this.asansor = "HOMING";
@@ -213,7 +281,9 @@ class SahteForklift {
       { hedef: 0, hiz: 2 },      // yavaş in
     ];
     // Limit zaten basılıysa önce 5 mm yukarı çıkılır
-    if (this.fiziksel <= 0) this.adimlar.unshift({ hedef: 5, hiz: 8 });
+    if (this.fiziksel <= 0 || this.kabloKopuk) {
+      this.adimlar.unshift({ hedef: this.fiziksel + 5, hiz: 8 });
+    }
     return 0;
   }
 
@@ -242,7 +312,7 @@ class SahteForklift {
     if (this.asansor === "HOMING") {
       this.asansor = "IDLE";
       this.rafaDon = false;
-    } else if (this.asansor !== "IDLE") {
+    } else if (this.asansor !== "IDLE" && this.asansor !== "FAULT") {
       this.asansor = "HOLD";
     }
   }
@@ -259,6 +329,7 @@ class SahteForklift {
 
     if (!this.postBitti && this.gecenMs >= PIL_HAZIR_MS) this.post();
     this.zamanAsimi();
+    this.arizalariDenetle();
     this.hareketEt(farkMs / 1000);
     this.paketGonder();
   }
@@ -266,11 +337,12 @@ class SahteForklift {
   // Açılış testi, ardından otomatik homing
   post() {
     this.postBitti = true;
-    this.pilMv = 7900;
+    this.arizalariDenetle();
     const ee = this.fabrika ? "NEW" : "OK";
-    const limit = this.fiziksel <= 0 ? 1 : 0;
-    this.gonder(`POST,EE=${ee},VB=${this.pilMv},LIM=${limit},${this.acilDurum ? "ER" : "OK"}`);
-    if (this.acilDurum) return;
+    const limit = this.fiziksel <= 0 || this.kabloKopuk ? 1 : 0;
+    const izin = this.genelIzin();
+    this.gonder(`POST,EE=${ee},VB=${this.pilMv},LIM=${limit},${izin === 0 ? "OK" : "ER"}`);
+    if (izin !== 0) return;
     this.gonder("AUTO,H");
     this.cevapla(this.homing());
   }
@@ -304,6 +376,11 @@ class SahteForklift {
     }
     this.fiziksel = hedef;       // hedefe vardı
     this.adimlar.shift();
+    // Yukarı çıkıldı ama limit hâlâ basılı görünüyor: kablo kopuk
+    if (this.asansor === "HOMING" && this.kabloKopuk) {
+      this.asansorArizasiVer("E01");
+      return;
+    }
     if (this.adimlar.length > 0) return;
 
     if (this.asansor === "HOMING") this.homingBitti();

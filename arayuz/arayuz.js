@@ -7,11 +7,11 @@
 //   butonlar / terminal / yoklama -> KomutKuyrugu -> komutuYaz
 //        -> hat.yaz -> HM-10 ya da simülasyon
 //
-// A2 aşaması: bağlantı, durum şeridi, sürüş, asansör, X ve C çalışır.
-// Hız, raflar, homing ve mm'ye git HTML'de pasif durur; A3'te bağlanacak.
+// A3 aşaması: bütün hareketler, raflar, hız ve hata açıklamaları çalışır.
+// Arıza günlüğü tablosu ve uyku ekranı A4'te eklenecek.
 // =====================================================================
 
-const SURUM = "A2.1";            // index.html'deki ?v= ile aynı olmalı
+const SURUM = "A3";              // index.html'deki ?v= ile aynı olmalı
 
 const TERMINAL_SINIRI = 300;     // ekranda tutulan satır; telefon yavaşlamasın
 const YOKLAMA_MS = 1000;         // "?" gönderme aralığı
@@ -41,7 +41,6 @@ let baglaniyor = false;
 let temizlikte = false;          // bağlantının ilk anı: hata cevapları yok sayılır
 let sonDokunma = 0;              // yoklamayı durdurmak için
 let cevapsiz = 0;                // cevabı gelmemiş yoklama sayısı
-let hareketli = false;           // çatal hareket ediyor mu (son iki ST'ye göre)
 let sonSt = null;                // son durum mesajı; null = durum bilinmiyor
 let cevapBekleyen = [];          // gönderilmiş, cevabı gelmemiş komutlar
 let kendiKomutu = false;         // sıradaki OK/ER bir AUTO/BTN satırına ait
@@ -70,7 +69,8 @@ function satirGeldi(satir) {
     if (temizlikte && mesaj.tur === "ER") return;   // bizim komutumuzun cevabı değil
     if (kendiKomutu) kendiKomutu = false;           // AUTO / BTN satırının cevabı
     else sahibi = sahibiniBul(false);
-    if (mesaj.tur === "ER" && sahibi) hataCevabi(mesaj, sahibi);
+    if (sahibi && mesaj.tur === "ER") hataCevabi(mesaj, sahibi);
+    if (sahibi && mesaj.tur === "OK") kabulCevabi(sahibi);
   }
 
   // Yoklama ve basılı tutma cevapları terminali doldurmasın
@@ -104,7 +104,14 @@ function hataCevabi(mesaj, sahibi) {
     if (mesaj.kod >= 4) tutma.bitir(grup);
     else tutma.birak(grup);
   }
-  bilgiVer(`${sahibi.komut} reddedildi: ${HATA_METNI[mesaj.kod]}`);
+  bilgiVer(`${komutAdi(sahibi.komut)} reddedildi: ${redNedeni(mesaj.kod, sahibi.komut, sonSt)}`);
+}
+
+// Forklift komutu kabul etti
+function kabulCevabi(sahibi) {
+  const metin = kabulMetni(sahibi.komut, sonSt);
+  if (metin !== "") el("mesaj").textContent = metin;
+  if (/^V\d+$/.test(sahibi.komut)) hizYaz(`%${Number(sahibi.komut.slice(1))}`);
 }
 
 // --- Gönderme ----------------------------------------------------------
@@ -121,7 +128,7 @@ async function komutuYaz(is) {
 }
 
 function yazmaHatasi(hata, komut) {
-  bilgiVer(`${komut} gönderilemedi: ${hata.message}`);
+  bilgiVer(`${komutAdi(komut)} gönderilemedi: ${hata.message}`);
   tutma.hepsiniBirak();
 }
 
@@ -133,6 +140,13 @@ function komutGonder(komut) {
   }
   if (komut.trim().toUpperCase() === "X") acilDurdur();   // elle yazılsa da öncelikli
   else kuyruk.ekle(komut);
+}
+
+// Butondan verilen tek dokunuşlu komut: ardından durum hemen sorulur ki
+// sonuç bir sonraki yoklamayı beklemeden görünsün
+function komutVeDurum(komut) {
+  komutGonder(komut);
+  if (hat) kuyruk.ekle("?", true);
 }
 
 // X her şeyin önüne geçer: tutmalar biter, bekleyen bütün komutlar silinir.
@@ -156,18 +170,23 @@ function tutmaBitti(kayit) {
 
 // Saniyede bir çalışır. Forklift aldığı her baytta 30 s'lik uyku sayacını
 // sıfırlar; durmadan "?" gönderilirse hiç uyuyamaz (C5). Bu yüzden kimse
-// dokunmuyorsa ve çatal duruyorsa yoklama kesilir, dokununca sürer.
+// dokunmuyorsa ve forklift uyuyabilecek durumdaysa yoklama kesilir,
+// dokununca sürer.
 function yokla() {
   if (!hat || temizlikte) return;
   if (tutma.biriTutuluyor()) sonDokunma = Date.now();
   if (cevapsiz >= CEVAPSIZ_SINIRI) {
-    hareketli = false;           // bilinmiyor: yalnız kullanıcı varken sormaya devam
     if (el("durum").textContent !== "cevap yok") {         // yalnız ilk seferde
       bilgiVer("Modül bağlı ama forklift cevap vermiyor. LED'ler sönükse uykudadır: üzerindeki uyandırma butonuna (RB0) bas.");
     }
     seridiBosalt("cevap yok");
   }
-  if (Date.now() - sonDokunma > BOSTA_SINIRI_MS && !hareketli) return;
+  // Uyku yalnız çatal 0 mm'de, hazır ve arızasızken olur. Diğer durumlarda
+  // sormak uykuyu engellemez, arıza da ekrana hemen gelir. Cevap gelmiyorsa
+  // (sonSt boş) yalnız kullanıcı varken sorulur.
+  const uyuyabilir = sonSt === null ||
+    (sonSt.durum === "READY" && sonSt.mm === 0 && sonSt.ariza === "E00");
+  if (uyuyabilir && Date.now() - sonDokunma > BOSTA_SINIRI_MS) return;
   if (kuyruk.ekle("?", true)) cevapsiz++;
 }
 
@@ -219,6 +238,7 @@ async function hattiAc(yeniHat) {
   hat = yeniHat;
   sonDokunma = Date.now();
   cevapsiz = 0;
+  hizYaz("?");                   // kayıtlı hız okunamaz; kaydırıcı kendiliğinden gönderilmez
   butonlariYaz();
 
   // HM-10 bağlanınca PIC'e "OK+CONN" yazabilir; bu, firmware'in satır
@@ -240,7 +260,6 @@ function hattiKapat() {
   ayirici.temizle();
   cevapBekleyen = [];
   kendiKomutu = false;
-  hareketli = false;
   seridiBosalt("–");
   butonlariYaz();
 }
@@ -263,14 +282,16 @@ function butonlariYaz() {
   el("btnBaglan").disabled = baglaniyor || hat === simulasyon;
   el("btnSimulasyon").textContent = hat === simulasyon ? "Simülasyonu kapat" : "Simülasyon";
   el("btnSimulasyon").disabled = baglaniyor || hat === ble;
+  el("simAraclari").hidden = hat !== simulasyon;
 }
 
 // --- Durum şeridi ------------------------------------------------------
 
 function seridiYaz(st) {
-  // Çatal iki yoklama arasında yer değiştirdiyse hareket ediyordur
-  hareketli = st.durum === "HOMING" || (sonSt !== null && sonSt.mm !== st.mm);
+  const onceki = sonSt;
   sonSt = st;
+  notuYaz(onceki, st);
+  el("kayitMm").textContent = konumMetni(st);
 
   const durumRengi = { READY: "iyi", HOMING: "uyari", BOOT: "uyari", FAULT: "kotu", ESTOP: "kotu" };
   degerYaz("durum", DURUM_METNI[st.durum], durumRengi[st.durum]);
@@ -285,6 +306,18 @@ function seridiYaz(st) {
   if (st.ariza === "E00") degerYaz("ariza", "yok");
   else degerYaz("ariza", `${st.ariza} ${ARIZA_METNI[st.ariza]}`, "kotu");
   izinleriYaz();
+}
+
+// Durum ya da arıza değiştiğinde ne yapılacağını söyler. Yalnız değişimde
+// yazılır; yoksa saniyede bir gelen ST diğer mesajları silerdi.
+function notuYaz(onceki, st) {
+  const durumDegisti = onceki === null || onceki.durum !== st.durum;
+  const arizaDegisti = onceki === null || onceki.ariza !== st.ariza;
+  if (arizaDegisti && st.ariza !== "E00") {
+    bilgiVer(`${st.ariza} ${ARIZA_METNI[st.ariza]}: ${ARIZA_COZUMU[st.ariza] || ""}`);
+  } else if (durumDegisti) {
+    el("mesaj").textContent = DURUM_NOTU[st.durum];
+  }
 }
 
 // Eski değerler ekranda kalıp güncel sanılmasın
@@ -312,6 +345,23 @@ function izinleriYaz() {
   grubaIzin("DS", surus);
   grubaIzin("LX", asansor);
   el("btnTemizle").disabled = hat === null;
+  el("hiz").disabled = hat === null;
+
+  // Homing sürerken yeniden başlatılmasın; arızada önce Temizle gerekir
+  el("btnHoming").disabled = sonSt === null || !["BOOT", "READY"].includes(sonSt.durum);
+  for (const dugme of document.querySelectorAll("[data-raf], #btnGit")) dugme.disabled = !asansor;
+  for (const dugme of document.querySelectorAll("#panelAna [data-panel]")) dugme.disabled = !asansor;
+  // Açık panelin işi artık yapılamıyorsa Temizle ve Homing'in olduğu panele dön
+  if (!asansor) panelAc("panelAna");
+}
+
+// Orta bölümdeki üç panelden birini gösterir
+function panelAc(ad) {
+  for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.id !== ad;
+}
+
+function hizYaz(metin) {
+  el("hizYazi").textContent = metin;
 }
 
 function grubaIzin(grup, izinli) {
@@ -389,10 +439,36 @@ el("btnAcil").addEventListener("pointerdown", acilDurdur);
 for (const dugme of document.querySelectorAll("[data-durdur]")) {
   dugme.addEventListener("pointerdown", () => { if (hat) tutma.durdur(dugme.dataset.durdur); });
 }
-el("btnTemizle").addEventListener("click", () => {
-  komutGonder("C");
-  kuyruk.ekle("?", true);
+el("btnTemizle").addEventListener("click", () => komutVeDurum("C"));
+el("btnHoming").addEventListener("click", () => komutVeDurum("H"));
+
+for (const dugme of document.querySelectorAll("[data-panel]")) {
+  dugme.addEventListener("click", () => panelAc(dugme.dataset.panel));
+}
+// Rafa git (R1-R3) ve rafa kaydet (S1-S3)
+for (const dugme of document.querySelectorAll("[data-raf]")) {
+  dugme.addEventListener("click", () => {
+    komutVeDurum(dugme.dataset.raf);
+    panelAc("panelAna");
+  });
+}
+
+el("hedefMm").addEventListener("input", () => { el("hedefYazi").textContent = `${el("hedefMm").value} mm`; });
+el("btnGit").addEventListener("click", () => {
+  komutVeDurum(`G${el("hedefMm").value}`);
+  panelAc("panelAna");
 });
+
+// Hız EEPROM'a yazılır. "input" kayarken sürekli gelir, "change" yalnız
+// kaydırıcı bırakılınca: her ayarda tek yazma olur.
+el("hiz").addEventListener("input", () => hizYaz(`%${el("hiz").value}…`));
+el("hiz").addEventListener("change", () => komutGonder(`V${el("hiz").value}`));
+
+// Simülasyonda arıza denemeleri
+for (const dugme of document.querySelectorAll("[data-pil]")) {
+  dugme.addEventListener("click", () => { simulasyon.gercekPilMv = Number(dugme.dataset.pil); });
+}
+el("simKablo").addEventListener("change", () => { simulasyon.kabloKopuk = el("simKablo").checked; });
 
 // Basılı tutma butonları
 for (const dugme of document.querySelectorAll("[data-tut]")) {
@@ -443,6 +519,6 @@ setInterval(yokla, YOKLAMA_MS);
 
 // Buraya gelindiyse bütün olaylar bağlandı: durdurma butonları açılabilir
 for (const dugme of document.querySelectorAll("#btnAcil, [data-durdur]")) dugme.disabled = false;
-bilgiVer(`Sürüm ${SURUM}: sürüş, asansör, Acil durdur ve Temizle çalışır. Hız, raflar, homing ve mm'ye git henüz pasif.`);
+bilgiVer(`Sürüm ${SURUM}. Başlamak için Bağlan'a bas.`);
 
 if (!navigator.bluetooth) bilgiVer(BLUETOOTH_YOK + " Simülasyon yine de çalışır.");

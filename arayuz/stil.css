@@ -114,6 +114,9 @@ main { flex: 1; min-height: 0; } /* min-height: 0 olmazsa terminal taşar, kayma
 .orta { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 .orta label { display: flex; align-items: center; gap: 10px; color: var(--soluk); }
 .orta input { flex: 1; min-width: 0; }
+.orta output { min-width: 3.6em; color: var(--yazi); text-align: right; font-variant-numeric: tabular-nums; }
+.panel { display: flex; flex-direction: column; gap: 6px; }
+.panel p { margin: 0; }
 .sira { display: flex; gap: 6px; }
 .sira button { flex: 1; padding: 0 4px; }
 

@@ -5,7 +5,7 @@
   <!-- viewport-fit=cover: yatay tutuşta çentik payını stil.css kendisi verir -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Akıllı Forklift Kumandası</title>
-  <link rel="stylesheet" href="stil.css?v=A2.1">
+  <link rel="stylesheet" href="stil.css?v=A3">
 </head>
 <body>
 
@@ -45,16 +45,45 @@
       </div>
 
       <div class="orta">
-        <label>Sürüş hızı <input type="range" min="0" max="100" value="60" disabled></label>
-        <div class="sira">
-          <button disabled>Raf 1</button>
-          <button disabled>Raf 2</button>
-          <button disabled>Raf 3</button>
+        <!-- Forklift kayıtlı hızını söylemez; bu yüzden ilk ayara kadar "?" yazar -->
+        <label>Hız <input type="range" id="hiz" min="0" max="100" step="5" value="60" disabled>
+          <output id="hizYazi">?</output></label>
+
+        <div id="panelAna" class="panel">
+          <div class="sira">
+            <button data-raf="R1" disabled>Raf 1</button>
+            <button data-raf="R2" disabled>Raf 2</button>
+            <button data-raf="R3" disabled>Raf 3</button>
+          </div>
+          <div class="sira">
+            <button id="btnHoming" disabled>Homing</button>
+            <button data-panel="panelGit" disabled>mm'ye git</button>
+          </div>
+          <div class="sira">
+            <button data-panel="panelKaydet" disabled>Rafa kaydet</button>
+            <button id="btnTemizle" disabled>Temizle</button>
+          </div>
         </div>
-        <div class="sira">
-          <button disabled>Homing</button>
-          <button disabled>mm'ye git</button>
-          <button id="btnTemizle" disabled>Temizle</button>
+
+        <!-- Kaydırıcı kullanıldı: klavye açılsaydı ACİL DURDUR'u örterdi -->
+        <div id="panelGit" class="panel" hidden>
+          <label>Yükseklik <input type="range" id="hedefMm" min="0" max="150" value="50">
+            <output id="hedefYazi">50 mm</output></label>
+          <div class="sira">
+            <button id="btnGit">Git</button>
+            <button data-panel="panelAna">Vazgeç</button>
+          </div>
+        </div>
+
+        <!-- Kaydetme iki dokunuş ister: yanlışlıkla eski raf silinmesin -->
+        <div id="panelKaydet" class="panel" hidden>
+          <p>Çatal şu an <b id="kayitMm"></b>. Hangi rafa kaydedilsin? Eski kayıt silinir.</p>
+          <div class="sira">
+            <button data-raf="S1">Raf 1</button>
+            <button data-raf="S2">Raf 2</button>
+            <button data-raf="S3">Raf 3</button>
+          </div>
+          <div class="sira"><button data-panel="panelAna">Vazgeç</button></div>
         </div>
       </div>
 
@@ -78,6 +107,14 @@
         <label><input type="checkbox" id="tumCihazlar"> Tüm Bluetooth cihazlarını listele</label>
         <button id="btnTerminalSil">Ekranı sil</button>
       </div>
+      <!-- Yalnız simülasyon açıkken görünür -->
+      <div id="simAraclari" class="hazir" hidden>
+        <span>Simülasyon:</span>
+        <button data-pil="7900">Pil 7.9 V</button>
+        <button data-pil="6300">Pil 6.3 V</button>
+        <button data-pil="5900">Pil 5.9 V</button>
+        <label><input type="checkbox" id="simKablo"> Limit kablosu kopuk</label>
+      </div>
       <form id="komutFormu">
         <input id="komutKutusu" type="text" placeholder="Komut yaz (ör. V50)" aria-label="Komut"
                autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="send">
@@ -91,11 +128,12 @@
 
        ?v=... : tarayıcı dosyaları 10 dakika saklar. Numara değişince hepsini yeniden
        indirir; eski ve yeni dosyalar karışmaz. Her yayında hepsi birlikte artırılır. -->
-  <script src="protokol.js?v=A2.1"></script>
-  <script src="simulasyon.js?v=A2.1"></script>
-  <script src="ble.js?v=A2.1"></script>
-  <script src="kuyruk.js?v=A2.1"></script>
-  <script src="tutma.js?v=A2.1"></script>
-  <script src="arayuz.js?v=A2.1"></script>
+  <script src="protokol.js?v=A3"></script>
+  <script src="metinler.js?v=A3"></script>
+  <script src="simulasyon.js?v=A3"></script>
+  <script src="ble.js?v=A3"></script>
+  <script src="kuyruk.js?v=A3"></script>
+  <script src="tutma.js?v=A3"></script>
+  <script src="arayuz.js?v=A3"></script>
 </body>
 </html>
