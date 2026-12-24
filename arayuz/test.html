@@ -18,6 +18,8 @@
   <script src="protokol.js"></script>
   <script src="simulasyon.js"></script>
   <script src="ble.js"></script>
+  <script src="kuyruk.js"></script>
+  <script src="tutma.js"></script>
   <script>
     // Her test bir beklenen ve bir gerçek değeri karşılaştırır.
     let gecen = 0, kalan = 0;
@@ -137,41 +139,101 @@
 
     async function bleTestleri() {
       const gelen = [];
-      let kopma = 0, hataSayisi = 0;
-      const b = new BleBaglanti((p) => gelen.push(p), () => kopma++, () => hataSayisi++);
+      let kopma = 0;
+      const b = new BleBaglanti((p) => gelen.push(p), () => kopma++);
       const k = sahteKarakteristik({ writeWithoutResponse: true, write: true, notify: true });
       b.karakteristik = k;
       b.acik = true;
 
-      b.yaz("?\n"); b.yaz("V50\n"); b.yaz("LOG\n");
-      await bekle(100);
-      dene("BLE: yazmalar sırayla gider", k.yazilan, ["?\n", "V50\n", "LOG\n"]);
-      dene("BLE: aynı anda en çok bir yazma", k.enCok, 1);
-      dene("BLE: önce onaysız yazma seçilir", k.yontem, "onaysız");
-
+      await b.yaz("?\n");
+      dene("BLE: önce onaysız yazma seçilir", [k.yontem, k.yazilan], ["onaysız", ["?\n"]]);
       k.yazilan = [];
-      b.yaz("x".repeat(45));
-      await bekle(100);
+      await b.yaz("x".repeat(45));
       dene("BLE: uzun metin 20 baytlık paketlere bölünür", k.yazilan.map((p) => p.length), [20, 20, 5]);
-
-      k.properties = { write: true };
-      b.yaz("H\n");
-      await bekle(50);
+      k.properties = { write: true, notify: true };        // eldeki HMSoft modülü böyle
+      await b.yaz("H\n");
       dene("BLE: onaysız yoksa onaylı yazma", k.yontem, "onaylı");
 
       b.veriGeldi({ target: { value: new DataView(new TextEncoder().encode("OK\r\n").buffer) } });
       dene("BLE: bildirim metne çevrilir", gelen, ["OK\r\n"]);
 
-      k.writeValueWithResponse = async () => { throw new Error("deneme"); };
-      b.yaz("H\n"); b.yaz("H\n");
-      await bekle(50);
-      dene("BLE: yazma hatası bildirilir, kuyruk boşalır", [hataSayisi, b.kuyruk.length, b.yaziyor], [1, 0, false]);
-
       b.kapandi(); b.kapandi();
       dene("BLE: kopma bir kez bildirilir", [kopma, b.acik], [1, false]);
+      const sonuc = await b.yaz("H\n").catch((h) => h.message);
+      dene("BLE: kapalı hatta yazma hata verir", sonuc, "bağlantı yok");
     }
 
-    bleTestleri().then(() => {
+    // --- 5) Kuyruk ve basılı tutma ---
+    // yavaslik: bir yazmanın süresi (HM-10 onaylı yazmada bekletir)
+    function sahteHat(yavaslik) {
+      const h = { giden: [], ayniAnda: 0, enCok: 0, hatalar: [], bozuk: false };
+      h.kuyruk = new KomutKuyrugu(async (is) => {
+        h.ayniAnda++;
+        h.enCok = Math.max(h.enCok, h.ayniAnda);   // aynı anda kaç yazma vardı
+        await bekle(yavaslik);
+        h.ayniAnda--;
+        if (h.bozuk) throw new Error("deneme");
+        h.giden.push(is.komut);
+        h.tutma.gonderildi(is.komut);
+      }, (hata, komut) => h.hatalar.push(komut));
+      h.kayitlar = [];
+      h.tutma = new BasiliTutma(h.kuyruk, (kayit) => h.kayitlar.push(kayit));
+      return h;
+    }
+
+    async function kuyrukTestleri() {
+      let h = sahteHat(10);
+      for (const k of ["V50", "DF", "DF", "DF", "LU", "?", "?"]) h.kuyruk.ekle(k);
+      await bekle(200);
+      dene("Kuyruk: sıra korunur, yinelenen hareket birikmez", h.giden, ["V50", "DF", "LU", "?"]);
+      dene("Kuyruk: aynı anda en çok bir yazma", h.enCok, 1);
+
+      h = sahteHat(10);
+      for (const k of ["V50", "G40", "R1"]) h.kuyruk.ekle(k);
+      h.kuyruk.bosalt(); h.kuyruk.oneAl("X"); h.kuyruk.oneAl("DS");
+      await bekle(200);
+      dene("Kuyruk: X bekleyenleri siler, DS onun önüne geçemez", h.giden, ["V50", "X", "DS"]);
+
+      h = sahteHat(10);
+      h.bozuk = true;
+      h.kuyruk.ekle("DF"); h.kuyruk.ekle("LU");
+      await bekle(100);
+      dene("Kuyruk: yazma hatasında kalanlar silinir", [h.hatalar, h.kuyruk.bekleyen.length, h.kuyruk.calisiyor], [["DF"], 0, false]);
+    }
+
+    async function tutmaTestleri() {
+      // Yavaş hat: her yazma 100 ms sürüyor, iki grup birden tutuluyor
+      const h = sahteHat(100);
+      h.tutma.basla("DS", "DF"); h.tutma.basla("LX", "LU");
+      await bekle(1500);
+      const sirada = h.kuyruk.bekleyen.length;
+      dene("Tutma: yavaş hatta komut birikmez", sirada <= 2, true);
+      h.tutma.birak("DS");
+      const onceki = h.giden.length;
+      await bekle(250);
+      // O an yolda olan bir komut bitebilir; hemen arkasından DS gelmeli
+      dene("Tutma: bırakınca en geç ikinci komut DS", h.giden.slice(onceki, onceki + 2).includes("DS"), true);
+      await bekle(500);
+      dene("Tutma: DS'ten sonra DF gitmez, LU sürer",
+           [h.giden.slice(h.giden.indexOf("DS")).includes("DF"), h.giden.slice(-3).includes("LU")], [false, true]);
+      h.tutma.birak("LX"); h.tutma.birak("LX");
+      await bekle(400);
+      dene("Tutma: bırakma bir kez gönderilir", h.giden.filter((k) => k === "LX").length, 1);
+      dene("Tutma: iki hareket birden, komut arası 500 ms'nin altında",
+           h.kayitlar.every((k) => k.enUzunAra < 500), true);
+
+      const y = sahteHat(1);
+      y.tutma.basla("DS", "DF"); y.tutma.basla("DS", "DL");
+      await bekle(400);
+      dene("Tutma: yön değişince yalnız yeni yön yinelenir", y.giden.slice(1).every((k) => k === "DL"), true);
+      y.tutma.hepsiniBitir();
+      const n = y.giden.length;
+      await bekle(400);
+      dene("Tutma: bitirince (X, kopma) hiçbir şey gitmez", y.giden.length, n);
+    }
+
+    // Üç grup birbirinden bağımsız, aynı anda çalışır
+    Promise.all([bleTestleri(), kuyrukTestleri(), tutmaTestleri()]).then(() => {
       const ozet = document.getElementById("ozet");
       ozet.textContent = `${gecen} test geçti, ${kalan} test kaldı`;
       ozet.className = kalan === 0 ? "gecti" : "kaldi";

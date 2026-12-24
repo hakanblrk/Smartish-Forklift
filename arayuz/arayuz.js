@@ -4,16 +4,18 @@
 // Verinin yolu:
 //   HM-10 ya da simülasyon -> paketGeldi -> SatirAyirici -> satirGeldi
 //        -> durum şeridi + terminal
-//   terminal kutusu / yoklama -> hat.yaz -> HM-10 ya da simülasyon
+//   butonlar / terminal / yoklama -> KomutKuyrugu -> komutuYaz
+//        -> hat.yaz -> HM-10 ya da simülasyon
 //
-// A1 aşaması: bağlantı, "?" yoklaması ve durum şeridi çalışır. Kumanda
-// butonları HTML'de pasif durur; A2 ve A3'te bağlanacak.
+// A2 aşaması: bağlantı, durum şeridi, sürüş, asansör, X ve C çalışır.
+// Hız, raflar, homing ve mm'ye git HTML'de pasif durur; A3'te bağlanacak.
 // =====================================================================
 
 const TERMINAL_SINIRI = 300;     // ekranda tutulan satır; telefon yavaşlamasın
 const YOKLAMA_MS = 1000;         // "?" gönderme aralığı
 const BOSTA_SINIRI_MS = 10000;   // bu kadar dokunulmazsa yoklama durur
 const CEVAPSIZ_SINIRI = 3;       // bu kadar "?" cevapsız kalırsa "cevap yok"
+const CEVAP_SINIRI_MS = 1000;    // bu sürede cevaplanmayan komut beklenmez
 const TEMIZLIK_MS = 200;         // bağlanınca gönderilen '\n' sonrası bekleme
 
 const PIL_DUSUK_MV = 6400;       // firmware'deki E04 ve E05 eşikleri
@@ -28,8 +30,9 @@ const bekle = (ms) => new Promise((bitti) => setTimeout(bitti, ms));
 
 const ayirici = new SatirAyirici(satirGeldi);
 const simulasyon = new SahteForklift(paketGeldi);
-const ble = new BleBaglanti(paketGeldi, bleKoptu, (hata) =>
-  bilgiVer(`Gönderilemedi: ${hata.message}`));
+const ble = new BleBaglanti(paketGeldi, bleKoptu);
+const kuyruk = new KomutKuyrugu(komutuYaz, yazmaHatasi);
+const tutma = new BasiliTutma(kuyruk, tutmaBitti);
 
 let hat = null;                  // komutların gittiği yer: ble, simulasyon ya da null
 let baglaniyor = false;
@@ -37,7 +40,9 @@ let temizlikte = false;          // bağlantının ilk anı: hata cevapları yok
 let sonDokunma = 0;              // yoklamayı durdurmak için
 let cevapsiz = 0;                // cevabı gelmemiş yoklama sayısı
 let hareketli = false;           // çatal hareket ediyor mu (son iki ST'ye göre)
-let sonSt = null;                // son durum mesajı
+let sonSt = null;                // son durum mesajı; null = durum bilinmiyor
+let cevapBekleyen = [];          // gönderilmiş, cevabı gelmemiş komutlar
+let kendiKomutu = false;         // sıradaki OK/ER bir AUTO/BTN satırına ait
 
 // --- Alma --------------------------------------------------------------
 
@@ -51,27 +56,100 @@ function paketGeldi(metin) {
 // Tamamlanmış satır
 function satirGeldi(satir) {
   const mesaj = mesajCoz(satir);
-  if (temizlikte && mesaj.tur === "ER") return;   // bizim komutumuzun cevabı değil
+  let sahibi;                    // bu cevabı bekleyen komut: {komut, sessiz}
 
-  if (mesaj.tur === "ST") {
-    const yoklamaCevabi = cevapsiz > 0;
+  if (mesaj.tur === "AUTO" || mesaj.tur === "BTN") {
+    kendiKomutu = true;
+  } else if (mesaj.tur === "ST") {
+    sahibi = sahibiniBul(true);
     cevapsiz = 0;
     seridiYaz(mesaj);
-    if (yoklamaCevabi) return;   // saniyede bir gelen cevap terminali doldurmasın
+  } else if (mesaj.tur === "OK" || mesaj.tur === "ER") {
+    if (temizlikte && mesaj.tur === "ER") return;   // bizim komutumuzun cevabı değil
+    if (kendiKomutu) kendiKomutu = false;           // AUTO / BTN satırının cevabı
+    else sahibi = sahibiniBul(false);
+    if (mesaj.tur === "ER" && sahibi) hataCevabi(mesaj, sahibi);
   }
+
+  // Yoklama ve basılı tutma cevapları terminali doldurmasın
+  if (sahibi && sahibi.sessiz) return;
   const sinif = mesaj.tur === "ER" || mesaj.tur === "BILINMEYEN" ? "hata" : "gelen";
   terminaleYaz(sinif, "←", satir, mesajAcikla(mesaj));
 }
 
+// Cevaplarda komut adı yoktur, ama forklift komutları sırayla cevaplar: gelen
+// cevap en eski bekleyen komutundur. Durum satırı yalnız "?" komutuna, OK/ER
+// diğerlerine aittir; aradakiler cevabı kaybolmuş sayılıp atlanır.
+function sahibiniBul(durumSatiri) {
+  const simdi = Date.now();
+  while (cevapBekleyen.length > 0) {
+    const is = cevapBekleyen.shift();
+    if (simdi - is.zaman > CEVAP_SINIRI_MS) continue;      // çok eski
+    if ((is.komut === "?") === durumSatiri) return is;
+  }
+  return undefined;
+}
+
+// Forklift komutu reddetti
+function hataCevabi(mesaj, sahibi) {
+  const grup = grubuBul(sahibi.komut);
+  // Reddedilen hareketi yinelemenin anlamı yok. Buton zaten bırakıldıysa
+  // geriden gelen aynı hatalar bir daha yazılmaz.
+  if (grup && sahibi.sessiz) {
+    if (!tutma.tutulan[grup]) return;
+    // ER,4 ve ER,5: hareket hiç başlamadı, durdurulacak bir şey yok. LX
+    // gönderilseydi o sırada süren G ya da raf hareketini keserdi.
+    if (mesaj.kod >= 4) tutma.bitir(grup);
+    else tutma.birak(grup);
+  }
+  bilgiVer(`${sahibi.komut} reddedildi: ${HATA_METNI[mesaj.kod]}`);
+}
+
 // --- Gönderme ----------------------------------------------------------
 
+// Kuyruğun sıradaki işi: komutu açık olan hatta yazar
+async function komutuYaz(is) {
+  if (!hat) return;
+  // Cevap, yazma onayından önce gelebilir; bu yüzden önce listeye eklenir.
+  // Boş satırın cevabı yoktur.
+  if (is.komut !== "") cevapBekleyen.push({ ...is, zaman: Date.now() });
+  if (!is.sessiz) terminaleYaz("giden", "→", is.komut === "" ? "(boş satır)" : is.komut);
+  await hat.yaz(is.komut + "\n");
+  tutma.gonderildi(is.komut);
+}
+
+function yazmaHatasi(hata, komut) {
+  bilgiVer(`${komut} gönderilemedi: ${hata.message}`);
+  tutma.hepsiniBirak();
+}
+
+// Terminalden ya da tek dokunuşlu butondan gelen komut
 function komutGonder(komut) {
   if (!hat) {
     bilgiVer("Bağlı değil: önce Bağlan ya da Simülasyon'a bas");
     return;
   }
-  terminaleYaz("giden", "→", komut === "" ? "(boş satır)" : komut);
-  hat.yaz(komut + "\n");
+  if (komut.trim().toUpperCase() === "X") acilDurdur();   // elle yazılsa da öncelikli
+  else kuyruk.ekle(komut);
+}
+
+// X her şeyin önüne geçer: tutmalar biter, bekleyen bütün komutlar silinir.
+function acilDurdur() {
+  tutma.hepsiniBitir();
+  kuyruk.bosalt();
+  if (!hat) {
+    bilgiVer("Bağlı değil: acil durdurma GÖNDERİLEMEDİ, enerjiyi kes");
+    return;
+  }
+  kuyruk.oneAl("X");
+  kuyruk.ekle("?", true);        // yeni durum bir sonraki yoklamayı beklemeden görünsün
+}
+
+// Bir tutma bitti: Bluetooth'un tekrar hızına yetişip yetişmediği görünsün
+function tutmaBitti(kayit) {
+  butonIsaretle();
+  if (kayit.sayi < 2) return;    // tek komutta ölçülecek ara yok
+  terminaleYaz("bilgi", "!", `${kayit.komut} bitti: ${kayit.sayi} kez gönderildi, en uzun ara ${Math.round(kayit.enUzunAra)} ms`);
 }
 
 // Saniyede bir çalışır. Forklift aldığı her baytta 30 s'lik uyku sayacını
@@ -79,13 +157,13 @@ function komutGonder(komut) {
 // dokunmuyorsa ve çatal duruyorsa yoklama kesilir, dokununca sürer.
 function yokla() {
   if (!hat || temizlikte) return;
+  if (tutma.biriTutuluyor()) sonDokunma = Date.now();
   if (cevapsiz >= CEVAPSIZ_SINIRI) {
     hareketli = false;           // bilinmiyor: yalnız kullanıcı varken sormaya devam
     seridiBosalt("cevap yok");
   }
   if (Date.now() - sonDokunma > BOSTA_SINIRI_MS && !hareketli) return;
-  hat.yaz("?\n");
-  cevapsiz++;
+  if (kuyruk.ekle("?", true)) cevapsiz++;
 }
 
 // --- Bağlantı ----------------------------------------------------------
@@ -142,7 +220,7 @@ async function hattiAc(yeniHat) {
   // tamponunda yarım satır olarak kalır. '\n' o satırı bitirir, cevabı
   // (ER) yok sayılır. Tampon boşsa '\n' etkisizdir.
   temizlikte = true;
-  hat.yaz("\n");
+  kuyruk.ekle("", true);
   await bekle(TEMIZLIK_MS);
   temizlikte = false;
   yokla();                       // beklerken koptuysa yokla() bir şey yapmaz
@@ -150,8 +228,13 @@ async function hattiAc(yeniHat) {
 
 function hattiKapat() {
   hat = null;
-  ayirici.temizle();             // yarım satır sonraki bağlantıya taşınmasın
-  sonSt = null;
+  // Eski bağlantıdan hiçbir şey yenisine taşınmasın. Hareket komutu artık
+  // gönderilemez; aracı firmware'in 500 ms zaman aşımı durdurur.
+  tutma.hepsiniBitir();
+  kuyruk.bosalt();
+  ayirici.temizle();
+  cevapBekleyen = [];
+  kendiKomutu = false;
   hareketli = false;
   seridiBosalt("–");
   butonlariYaz();
@@ -196,17 +279,51 @@ function seridiYaz(st) {
 
   if (st.ariza === "E00") degerYaz("ariza", "yok");
   else degerYaz("ariza", `${st.ariza} ${ARIZA_METNI[st.ariza]}`, "kotu");
+  izinleriYaz();
 }
 
 // Eski değerler ekranda kalıp güncel sanılmasın
 function seridiBosalt(durum) {
+  sonSt = null;
   degerYaz("durum", durum, durum === "cevap yok" ? "kotu" : "");
   for (const id of ["yukseklik", "sonRaf", "pil", "ariza"]) degerYaz(id, "–");
+  izinleriYaz();
 }
 
 function degerYaz(id, metin, renk = "") {
   el(id).textContent = metin;
   el(id).className = renk;
+}
+
+// --- Kumanda butonlarının durumu ---------------------------------------
+
+// Forkliftin kabul etmeyeceği butonlar pasif olur. X, DS ve LX burada yoktur:
+// durdurma butonları hiçbir zaman pasif olmaz.
+function izinleriYaz() {
+  // Sürüş yalnız X'te ve pil kritikken yasak (firmware: fault_motion_check)
+  const surus = sonSt !== null && sonSt.durum !== "ESTOP" && sonSt.ariza !== "E05";
+  // Asansör için ayrıca homing yapılmış olmalı
+  const asansor = sonSt !== null && sonSt.durum === "READY";
+  grubaIzin("DS", surus);
+  grubaIzin("LX", asansor);
+  el("btnTemizle").disabled = hat === null;
+}
+
+function grubaIzin(grup, izinli) {
+  // Önce bırak, sonra pasif yap: pasif butona "parmak kalktı" olayı gelmeyebilir,
+  // o zaman yineleme hiç durmazdı.
+  if (!izinli) tutma.birak(grup);
+  for (const dugme of document.querySelectorAll(`[data-tut][data-grup="${grup}"]`)) {
+    dugme.disabled = !izinli;
+  }
+}
+
+// Basılı tutulan buton renkli görünsün
+function butonIsaretle() {
+  for (const dugme of document.querySelectorAll("[data-tut]")) {
+    const kayit = tutma.tutulan[dugme.dataset.grup];
+    dugme.classList.toggle("basili", kayit !== null && kayit.komut === dugme.dataset.tut);
+  }
 }
 
 // --- Terminal ----------------------------------------------------------
@@ -260,6 +377,46 @@ el("btnTerminalSil").addEventListener("click", () => el("terminal").replaceChild
 for (const dugme of document.querySelectorAll("[data-sekme]")) {
   dugme.addEventListener("click", () => sekmeAc(dugme.dataset.sekme));
 }
+
+// Durdurma butonları parmak değer değmez çalışır. "click" parmağın kalkmasını
+// beklerdi, parmak kayarsa hiç gelmezdi.
+el("btnAcil").addEventListener("pointerdown", acilDurdur);
+for (const dugme of document.querySelectorAll("[data-durdur]")) {
+  dugme.addEventListener("pointerdown", () => { if (hat) tutma.durdur(dugme.dataset.durdur); });
+}
+el("btnTemizle").addEventListener("click", () => {
+  komutGonder("C");
+  kuyruk.ekle("?", true);
+});
+
+// Basılı tutma butonları
+for (const dugme of document.querySelectorAll("[data-tut]")) {
+  const { tut, grup } = dugme.dataset;
+  let parmak = null;             // butona basan parmağın numarası
+
+  dugme.addEventListener("pointerdown", (olay) => {
+    if (olay.button !== 0 || !hat) return;       // farenin sağ tuşu hareket başlatmasın
+    parmak = olay.pointerId;
+    dugme.setPointerCapture(parmak);             // parmak kaysa da kalkışını bu buton duysun
+    tutma.basla(grup, tut);
+    butonIsaretle();
+  });
+
+  // Parmak kalktı, sistem dokunmayı iptal etti ya da takip kayboldu: hepsi "bırak"
+  for (const ad of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    dugme.addEventListener(ad, (olay) => {
+      if (olay.pointerId !== parmak) return;     // aynı butona değen ikinci parmak
+      parmak = null;
+      // Bu arada gruptaki başka yöne basıldıysa o tutma sürsün
+      if (tutma.tutulan[grup] && tutma.tutulan[grup].komut === tut) tutma.birak(grup);
+    });
+  }
+  dugme.addEventListener("contextmenu", (olay) => olay.preventDefault());  // uzun basış menüsü
+}
+
+// Sayfa arka plana geçti ya da kapanıyor: parmağın kalktığı duyulmayabilir
+document.addEventListener("visibilitychange", () => { if (document.hidden) tutma.hepsiniBirak(); });
+window.addEventListener("pagehide", () => tutma.hepsiniBirak());
 
 // Hazır komutlar: telefonda klavye açmadan denemek için
 for (const dugme of document.querySelectorAll("[data-komut]")) {

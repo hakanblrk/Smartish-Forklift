@@ -49,6 +49,11 @@ button {
 }
 button:active { background: var(--cizgi); }
 button:disabled { opacity: .45; }
+button.basili { border-color: var(--mavi); background: var(--mavi); color: #0d0f13; }
+
+/* Basılı tutulan butonlarda parmak kayınca sayfa kaymasın: kayma başlarsa
+   tarayıcı dokunmayı iptal eder ve araç durur */
+[data-tut], [data-durdur], #btnAcil { touch-action: none; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--mavi); outline-offset: 1px; }
 
 /* --- Üst şerit --- */
@@ -96,13 +101,14 @@ main { flex: 1; min-height: 0; } /* min-height: 0 olmazsa terminal taşar, kayma
 .surus {
   display: grid;
   grid-template: ".    ileri ." 1fr
-                 "sol  .     sag" 1fr
+                 "sol  dur   sag" 1fr
                  ".    geri  ." 1fr / 1fr 1fr 1fr;
   gap: 6px;
 }
 .ileri { grid-area: ileri; }
 .sol   { grid-area: sol; }
 .sag   { grid-area: sag; }
+.surusDur { grid-area: dur; }
 .geri  { grid-area: geri; }
 
 .orta { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
@@ -150,11 +156,13 @@ main { flex: 1; min-height: 0; } /* min-height: 0 olmazsa terminal taşar, kayma
   font: 16px ui-monospace, Menlo, Consolas, monospace;  /* 16px altında iOS kutuya dokununca yakınlaştırır */
 }
 
-/* Telefon dik tutulursa: sütunlar sığmaz, sayfa aşağı kayar */
+/* Telefon dik tutulursa */
 @media (max-width: 560px) {
   header { grid-template-columns: 1fr; }
   #btnAcil { grid-column: 1; grid-row: 3; min-height: 56px; }
-  #kumanda { grid-template-columns: 1fr; grid-template-rows: auto; height: auto; }
-  .surus, .asansor { min-height: 200px; }
+  /* Sürüş ve asansör yan yana, kalanlar altta: hepsi kaydırmadan görünür */
+  #kumanda { grid-template-columns: 2fr 1fr; grid-template-rows: auto; height: auto; }
+  .surus, .asansor { min-height: 240px; }
+  .orta { grid-column: 1 / -1; order: 1; }
   main { overflow-y: auto; }
 }

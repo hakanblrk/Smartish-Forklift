@@ -15,6 +15,7 @@ const SERVIS_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb";
 const KARAKTERISTIK_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb";
 const BLE_PAKET_BOYU = 20;       // BLE 4.0'da bir yazmada güvenle giden en fazla bayt
 const BAGLANMA_SINIRI_MS = 10000;
+const YAZMA_SINIRI_MS = 2000;    // cevapsız kalan bir yazma kuyruğu kilitlemesin
 
 // İş belirtilen sürede bitmezse hata verir. Modülün enerjisi kesikse
 // telefon bağlanmayı süresiz bekleyebilir; ekran takılı kalmasın.
@@ -27,16 +28,12 @@ function sureSinirla(is, ms) {
 class BleBaglanti {
   // paketGeldi(metin): modülden veri geldi
   // koptu():           açık bağlantı kapandı
-  // yazmaHatasi(hata): gönderme başarısız oldu
-  constructor(paketGeldi, koptu, yazmaHatasi) {
+  constructor(paketGeldi, koptu) {
     this.paketGeldi = paketGeldi;
     this.koptu = koptu;
-    this.yazmaHatasi = yazmaHatasi;
     this.cihaz = null;
     this.karakteristik = null;
     this.acik = false;
-    this.kuyruk = [];            // gönderilmeyi bekleyen paketler
-    this.yaziyor = false;
     this.adim = "";              // hata mesajında "nerede kaldı" bilgisi
   }
 
@@ -79,7 +76,6 @@ class BleBaglanti {
   kapandi = () => {
     if (!this.acik) return;      // aynı kopma iki kez bildirilmesin
     this.acik = false;
-    this.kuyruk = [];            // eski komutlar yeni bağlantıya taşınmasın
     this.koptu();
   };
 
@@ -89,28 +85,13 @@ class BleBaglanti {
 
   // --- Gönderme -------------------------------------------------------
 
-  // Metni kuyruğa koyar ve hemen döner. BLE'de aynı anda tek işlem
-  // yapılabildiği için her yazma bu tek kuyruktan geçer.
-  yaz(metin) {
+  // Bir satırı gönderir ve modül alana kadar bekler. Aynı anda ikinci kez
+  // çağrılmaz; sırayı kuyruk.js sağlar.
+  async yaz(metin) {
+    if (!this.acik) throw new Error("bağlantı yok");
     const baytlar = new TextEncoder().encode(metin);
     for (let i = 0; i < baytlar.length; i += BLE_PAKET_BOYU) {
-      this.kuyruk.push(baytlar.slice(i, i + BLE_PAKET_BOYU));
-    }
-    this.kuyruguGonder();
-  }
-
-  async kuyruguGonder() {
-    if (this.yaziyor) return;    // zaten çalışan döngü yenileri de gönderecek
-    this.yaziyor = true;
-    try {
-      while (this.acik && this.kuyruk.length > 0) {
-        await this.paketYaz(this.kuyruk.shift());   // bitmeden sonrakine geçme
-      }
-    } catch (hata) {
-      this.kuyruk = [];
-      if (this.acik) this.yazmaHatasi(hata);
-    } finally {
-      this.yaziyor = false;
+      await sureSinirla(this.paketYaz(baytlar.slice(i, i + BLE_PAKET_BOYU)), YAZMA_SINIRI_MS);
     }
   }
 

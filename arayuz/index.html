@@ -25,19 +25,21 @@
       <button id="btnBaglan">Bağlan</button>
       <button id="btnSimulasyon">Simülasyon</button>
     </nav>
-    <button id="btnAcil" disabled>ACİL DURDUR</button>
+    <button id="btnAcil">ACİL DURDUR</button>
   </header>
 
   <main>
     <!-- Kumanda: solda sürüş, sağda asansör (iki başparmak), ortada tek dokunuşlar -->
     <section id="kumanda">
-      <p id="mesaj">A1 sürümü: bağlantı ve durum şeridi çalışır, bu sekmedeki butonlar henüz pasif.</p>
+      <p id="mesaj">A2 sürümü: sürüş, asansör, Acil durdur ve Temizle çalışır. Hız, raflar, homing ve mm'ye git henüz pasif.</p>
 
       <div class="surus">
-        <button class="ileri" disabled aria-label="İleri">▲</button>
-        <button class="sol" disabled aria-label="Yerinde sola dön">◀</button>
-        <button class="sag" disabled aria-label="Yerinde sağa dön">▶</button>
-        <button class="geri" disabled aria-label="Geri">▼</button>
+        <!-- data-tut: basılıyken yinelenen komut. data-grup: bırakınca giden komut -->
+        <button class="ileri" data-tut="DF" data-grup="DS" disabled aria-label="İleri">▲</button>
+        <button class="sol" data-tut="DL" data-grup="DS" disabled aria-label="Yerinde sola dön">◀</button>
+        <button class="surusDur" data-durdur="DS">Dur</button>
+        <button class="sag" data-tut="DR" data-grup="DS" disabled aria-label="Yerinde sağa dön">▶</button>
+        <button class="geri" data-tut="DB" data-grup="DS" disabled aria-label="Geri">▼</button>
       </div>
 
       <div class="orta">
@@ -50,14 +52,14 @@
         <div class="sira">
           <button disabled>Homing</button>
           <button disabled>mm'ye git</button>
-          <button disabled>Temizle</button>
+          <button id="btnTemizle" disabled>Temizle</button>
         </div>
       </div>
 
       <div class="asansor">
-        <button disabled>Yukarı</button>
-        <button disabled>Dur</button>
-        <button disabled>Aşağı</button>
+        <button data-tut="LU" data-grup="LX" disabled>Yukarı</button>
+        <button data-durdur="LX">Dur</button>
+        <button data-tut="LD" data-grup="LX" disabled>Aşağı</button>
       </div>
     </section>
 
@@ -87,6 +89,8 @@
   <script src="protokol.js"></script>
   <script src="simulasyon.js"></script>
   <script src="ble.js"></script>
+  <script src="kuyruk.js"></script>
+  <script src="tutma.js"></script>
   <script src="arayuz.js"></script>
 </body>
 </html>
