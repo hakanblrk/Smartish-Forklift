@@ -5,7 +5,7 @@
   <!-- viewport-fit=cover: yatay tutuşta çentik payını stil.css kendisi verir -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Akıllı Forklift Kumandası</title>
-  <link rel="stylesheet" href="stil.css">
+  <link rel="stylesheet" href="stil.css?v=A2.1">
 </head>
 <body>
 
@@ -25,19 +25,21 @@
       <button id="btnBaglan">Bağlan</button>
       <button id="btnSimulasyon">Simülasyon</button>
     </nav>
-    <button id="btnAcil">ACİL DURDUR</button>
+    <!-- Durdurma butonları burada pasif başlar, arayuz.js olaylarını bağlayınca
+         açar: kod yüklenmediyse çalışıyormuş gibi görünmesinler -->
+    <button id="btnAcil" disabled>ACİL DURDUR</button>
   </header>
 
   <main>
     <!-- Kumanda: solda sürüş, sağda asansör (iki başparmak), ortada tek dokunuşlar -->
     <section id="kumanda">
-      <p id="mesaj">A2 sürümü: sürüş, asansör, Acil durdur ve Temizle çalışır. Hız, raflar, homing ve mm'ye git henüz pasif.</p>
+      <p id="mesaj">Sayfa yükleniyor… Bu yazı kalırsa sayfayı yenile.</p>
 
       <div class="surus">
         <!-- data-tut: basılıyken yinelenen komut. data-grup: bırakınca giden komut -->
         <button class="ileri" data-tut="DF" data-grup="DS" disabled aria-label="İleri">▲</button>
         <button class="sol" data-tut="DL" data-grup="DS" disabled aria-label="Yerinde sola dön">◀</button>
-        <button class="surusDur" data-durdur="DS">Dur</button>
+        <button class="surusDur" data-durdur="DS" disabled>Dur</button>
         <button class="sag" data-tut="DR" data-grup="DS" disabled aria-label="Yerinde sağa dön">▶</button>
         <button class="geri" data-tut="DB" data-grup="DS" disabled aria-label="Geri">▼</button>
       </div>
@@ -58,7 +60,7 @@
 
       <div class="asansor">
         <button data-tut="LU" data-grup="LX" disabled>Yukarı</button>
-        <button data-durdur="LX">Dur</button>
+        <button data-durdur="LX" disabled>Dur</button>
         <button data-tut="LD" data-grup="LX" disabled>Aşağı</button>
       </div>
     </section>
@@ -85,12 +87,15 @@
   </main>
 
   <!-- Sıra önemli: arayuz.js diğerlerini kullanır. "type=module" kullanılmadı,
-       çünkü modüller dosyaya çift tıklayınca (file://) yüklenmez. -->
-  <script src="protokol.js"></script>
-  <script src="simulasyon.js"></script>
-  <script src="ble.js"></script>
-  <script src="kuyruk.js"></script>
-  <script src="tutma.js"></script>
-  <script src="arayuz.js"></script>
+       çünkü modüller dosyaya çift tıklayınca (file://) yüklenmez.
+
+       ?v=... : tarayıcı dosyaları 10 dakika saklar. Numara değişince hepsini yeniden
+       indirir; eski ve yeni dosyalar karışmaz. Her yayında hepsi birlikte artırılır. -->
+  <script src="protokol.js?v=A2.1"></script>
+  <script src="simulasyon.js?v=A2.1"></script>
+  <script src="ble.js?v=A2.1"></script>
+  <script src="kuyruk.js?v=A2.1"></script>
+  <script src="tutma.js?v=A2.1"></script>
+  <script src="arayuz.js?v=A2.1"></script>
 </body>
 </html>

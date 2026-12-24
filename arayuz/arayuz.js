@@ -11,6 +11,8 @@
 // Hız, raflar, homing ve mm'ye git HTML'de pasif durur; A3'te bağlanacak.
 // =====================================================================
 
+const SURUM = "A2.1";            // index.html'deki ?v= ile aynı olmalı
+
 const TERMINAL_SINIRI = 300;     // ekranda tutulan satır; telefon yavaşlamasın
 const YOKLAMA_MS = 1000;         // "?" gönderme aralığı
 const BOSTA_SINIRI_MS = 10000;   // bu kadar dokunulmazsa yoklama durur
@@ -160,6 +162,9 @@ function yokla() {
   if (tutma.biriTutuluyor()) sonDokunma = Date.now();
   if (cevapsiz >= CEVAPSIZ_SINIRI) {
     hareketli = false;           // bilinmiyor: yalnız kullanıcı varken sormaya devam
+    if (el("durum").textContent !== "cevap yok") {         // yalnız ilk seferde
+      bilgiVer("Modül bağlı ama forklift cevap vermiyor. LED'ler sönükse uykudadır: üzerindeki uyandırma butonuna (RB0) bas.");
+    }
     seridiBosalt("cevap yok");
   }
   if (Date.now() - sonDokunma > BOSTA_SINIRI_MS && !hareketli) return;
@@ -435,5 +440,9 @@ for (const olay of ["pointerdown", "keydown"]) {
 }
 
 setInterval(yokla, YOKLAMA_MS);
+
+// Buraya gelindiyse bütün olaylar bağlandı: durdurma butonları açılabilir
+for (const dugme of document.querySelectorAll("#btnAcil, [data-durdur]")) dugme.disabled = false;
+bilgiVer(`Sürüm ${SURUM}: sürüş, asansör, Acil durdur ve Temizle çalışır. Hız, raflar, homing ve mm'ye git henüz pasif.`);
 
 if (!navigator.bluetooth) bilgiVer(BLUETOOTH_YOK + " Simülasyon yine de çalışır.");
